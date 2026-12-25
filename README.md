@@ -50,6 +50,33 @@ python watcher.py
 ```
 This polls every `interval_minutes` (default 7) with a small random jitter.
 
+## Desktop GUI (Linux & Windows)
+A Qt/PySide6 GUI shares the exact same `watcher.py` core (config, scraping, filtering, alerts, SQLite).
+
+Launch it with:
+```bash
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python desktop_gui.py
+# or: python watcher.py --gui
+```
+
+Windows setup (PowerShell):
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m playwright install chromium
+python desktop_gui.py
+```
+
+GUI tabs:
+- **Dashboard** — Start/Stop 24/7 watcher, Scan Now, Facebook Login (one-time), Test Alert
+- **Preferences** — edit search URLs, price range, max listing age, keywords, great-deal caps, timing, desktop/email alerts; click **Save Preferences** (changes apply on the next scan)
+- **Deals** — browse saved matches with prices, age, location, HOT flag; double-click a row to open its Facebook link
+- **Logs** — live log view
+
+The GUI and CLI share a lock file (`.watcher.lock`), so only one watcher runs at a time.
+
 ## Run as a background service (systemd user service)
 Create `~/.config/systemd/user/phone-deal-watcher.service` (or copy the included `phone-deal-watcher.service`):
 ```ini
@@ -102,7 +129,8 @@ Note: age is parsed from the listing's "Listed X ago" text when Facebook shows i
 - v1 **only watches and alerts** — it does not message sellers automatically.
 
 ## Files
-- `watcher.py` - main script
+- `watcher.py` - core watcher + CLI
+- `desktop_gui.py` - cross-platform desktop GUI (PySide6)
 - `config.example.yaml` - example settings (copy to `config.yaml`)
 - `config.yaml` - your local settings (not committed; contains secrets)
 - `deals.db` - SQLite database of seen listings (created on first run)
