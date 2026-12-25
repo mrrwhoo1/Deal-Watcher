@@ -1,0 +1,8 @@
+.venv/
+.fb_profile/
+deals.db
+watcher.log
+__pycache__/
+*.pyc
+config.yaml
+.watcher.lock
