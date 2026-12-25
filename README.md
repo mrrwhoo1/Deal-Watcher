@@ -50,6 +50,22 @@ python watcher.py
 ```
 This polls every `interval_minutes` (default 7) with a small random jitter.
 
+## Downloadable executable (Linux & Windows)
+No Python needed. Download the file for your OS from the GitHub Releases page:
+- **Windows:** `DealWatcher-windows.exe` — double-click to launch the GUI
+- **Linux:** `DealWatcher-linux` — `chmod +x DealWatcher-linux && ./DealWatcher-linux`
+
+On first launch the app creates `config.yaml` and downloads Chromium once (~150MB, requires internet). Your settings, Facebook login session, and deals database are stored in:
+- Windows: `%LOCALAPPDATA%\PhoneDealWatcher\`
+- Linux: `~/.local/share/phone-deal-watcher/`
+
+To build the executable yourself (or for CI):
+```bash
+pip install -r requirements-build.txt
+python build_executable.py
+```
+GitHub Actions (`.github/workflows/build.yml`) builds both OS executables on version tags (`v*`).
+
 ## Desktop GUI (Linux & Windows)
 A Qt/PySide6 GUI shares the exact same `watcher.py` core (config, scraping, filtering, alerts, SQLite).
 
@@ -129,6 +145,9 @@ Note: age is parsed from the listing's "Listed X ago" text when Facebook shows i
 - v1 **only watches and alerts** — it does not message sellers automatically.
 
 ## Files
+- `app.py` - packaged executable entry point (GUI by default, `--cli` for terminal)
+- `build_executable.py` - PyInstaller build script for Linux/Windows
+- `requirements-build.txt` - build-only dependencies
 - `watcher.py` - core watcher + CLI
 - `desktop_gui.py` - cross-platform desktop GUI (PySide6)
 - `config.example.yaml` - example settings (copy to `config.yaml`)
