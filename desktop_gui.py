@@ -42,8 +42,9 @@ from PySide6.QtWidgets import (
 
 import watcher
 
-BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_CONFIG = BASE_DIR / "config.yaml"
+DATA_DIR = watcher.DATA_DIR
+RESOURCE_DIR = watcher.RESOURCE_DIR
+DEFAULT_CONFIG = watcher.DEFAULT_CONFIG
 
 
 class LogBridge(QObject):
@@ -101,7 +102,7 @@ class WatcherWorker(QThread):
     def run(self) -> None:
         lock_fh = None
         try:
-            lock_path = BASE_DIR / ".watcher.lock"
+            lock_path = DATA_DIR / ".watcher.lock"
             lock_fh = watcher.try_acquire_lock(lock_path)
             if lock_fh is None:
                 self.error.emit(
@@ -118,7 +119,7 @@ class WatcherWorker(QThread):
                         cfg.setdefault("watcher", {})
                         cfg["watcher"]["max_age_days"] = self.max_age_override
                     w = cfg.get("watcher") or {}
-                    db_path = BASE_DIR / str(w.get("db_path", "deals.db"))
+                    db_path = DATA_DIR / str(w.get("db_path", "deals.db"))
                     conn = watcher.init_db(db_path)
                     try:
                         new_count = watcher.run_once(
@@ -652,7 +653,7 @@ class MainWindow(QMainWindow):
         try:
             cfg = watcher.load_config(self.config_path) or {}
             w = cfg.get("watcher") or {}
-            db_path = BASE_DIR / str(w.get("db_path", "deals.db"))
+            db_path = DATA_DIR / str(w.get("db_path", "deals.db"))
             rows = watcher.fetch_recent_listings(db_path, limit=500)
         except Exception as e:
             self.status_bar.showMessage(f"Could not load deals: {e}")
@@ -696,7 +697,7 @@ class MainWindow(QMainWindow):
 
 
 def run_gui(config_path: Path | None = None) -> int:
-    cfg_path = Path(config_path).resolve() if config_path else DEFAULT_CONFIG
+    cfg_path = Path(config_path).resolve() if config_path else watcher.ensure_default_config()
     setup_gui_logging(cfg_path)
     app = QApplication(sys.argv)
     win = MainWindow(cfg_path)
@@ -707,9 +708,9 @@ def run_gui(config_path: Path | None = None) -> int:
 def setup_gui_logging(cfg_path: Path) -> None:
     try:
         cfg = watcher.load_config(cfg_path) or {}
-        log_path = BASE_DIR / str((cfg.get("watcher") or {}).get("log_path", "watcher.log"))
+        log_path = DATA_DIR / str((cfg.get("watcher") or {}).get("log_path", "watcher.log"))
     except Exception:
-        log_path = BASE_DIR / "watcher.log"
+        log_path = DATA_DIR / "watcher.log"
     watcher.setup_logging(log_path)
 
 
