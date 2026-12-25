@@ -12,7 +12,6 @@ This is best-effort: Facebook's DOM changes often.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import logging
 import os
@@ -59,6 +58,13 @@ def load_config(path: Path) -> dict[str, Any]:
         return yaml.safe_load(f)
 
 
+def save_config(path: Path, config: dict[str, Any]) -> None:
+    """Write config back to YAML without mangling key order or Unicode."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        yaml.safe_dump(config, f, sort_keys=False, allow_unicode=True)
+
+
 def setup_logging(log_path: Path) -> None:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
@@ -71,22 +77,58 @@ def setup_logging(log_path: Path) -> None:
     )
 
 
-def acquire_lock(lock_path: Path):
-    """Prevent multiple watcher instances from running at the same time."""
+def try_acquire_lock(lock_path: Path):
+    """Acquire exclusive run lock. Returns an open file handle, or None if busy."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     f = open(lock_path, "a+")
     try:
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if os.name == "nt":
+            import msvcrt
+
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    f.seek(0)
+    f.truncate()
+    f.write(str(os.getpid()))
+    f.flush()
+    return f
+
+
+def release_lock(lock_fh) -> None:
+    if lock_fh is None:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            lock_fh.seek(0)
+            msvcrt.locking(lock_fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    finally:
+        lock_fh.close()
+
+
+def acquire_lock(lock_path: Path):
+    """Prevent multiple watcher instances from running at the same time."""
+    f = try_acquire_lock(lock_path)
+    if f is None:
         logging.error(
             "Another watcher instance is already running (lock: %s). Exiting.",
             lock_path,
         )
         sys.exit(1)
-    f.seek(0)
-    f.truncate()
-    f.write(str(os.getpid()))
-    f.flush()
     return f
 
 
@@ -110,11 +152,40 @@ def init_db(db_path: Path) -> sqlite3.Connection:
         )
         """
     )
+    # Add age columns to databases created before the age filter existed.
+    existing_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(listings)").fetchall()
+    }
+    if "age_text" not in existing_cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN age_text TEXT DEFAULT ''")
+    if "age_days" not in existing_cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN age_days REAL")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_listings_first_seen ON listings(first_seen)"
     )
     conn.commit()
     return conn
+
+
+def fetch_recent_listings(db_path: Path, limit: int = 500) -> list[dict[str, Any]]:
+    """Return recent saved listings for display in the GUI."""
+    conn = init_db(db_path)
+    try:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT listing_id, title, price_zmw, price_text, location, url,
+                   matched_model, is_hot, reason, age_text, age_days,
+                   first_seen, notified
+            FROM listings
+            ORDER BY first_seen DESC, rowid DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
 
 
 def get_listing_status(conn: sqlite3.Connection, listing_id: str) -> str | None:
@@ -132,8 +203,8 @@ def insert_listing(conn: sqlite3.Connection, listing: Listing) -> None:
         """
         INSERT OR IGNORE INTO listings
         (listing_id, title, price_zmw, price_text, location, url, search_url,
-         matched_model, is_hot, reason, first_seen, notified)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+         matched_model, is_hot, reason, age_text, age_days, first_seen, notified)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         """,
         (
             listing.listing_id,
@@ -146,6 +217,8 @@ def insert_listing(conn: sqlite3.Connection, listing: Listing) -> None:
             listing.matched_model,
             1 if listing.is_hot else 0,
             listing.reason,
+            listing.age_text,
+            listing.age_days,
             datetime.now().isoformat(timespec="seconds"),
         ),
     )
@@ -350,6 +423,14 @@ def evaluate_listing(
 
 def _play_alert_sound() -> None:
     # Best-effort sound so you notice even if popup notifications are broken.
+    if os.name == "nt":
+        try:
+            import winsound
+
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+            return
+        except Exception:
+            pass
     sounds = [
         "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga",
         "/usr/share/sounds/freedesktop/stereo/complete.oga",
@@ -774,6 +855,11 @@ def main() -> None:
         help="Send a test desktop/email alert and exit",
     )
     parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="Launch the desktop GUI (Linux/Windows)",
+    )
+    parser.add_argument(
         "--max-age-days",
         type=float,
         default=None,
@@ -791,6 +877,12 @@ def main() -> None:
     db_path = BASE_DIR / str(watcher.get("db_path", "deals.db"))
     log_path = BASE_DIR / str(watcher.get("log_path", "watcher.log"))
     setup_logging(log_path)
+
+    if args.gui:
+        from desktop_gui import run_gui
+
+        run_gui(config_path)
+        return
 
     if args.test_alert:
         sample = Listing(
