@@ -101,3 +101,8 @@ watcher:
   db_path: "deals.db"
   # Log file
   log_path: "watcher.log"
+  # Only alert on listings posted within this many days. Set to null to disable.
+  # Examples: 1 = last 24h, 7 = last week, 30 = last month.
+  max_age_days: 7
+  # If true, skip listings whose age cannot be determined. If false, allow them through.
+  skip_if_age_unknown: false

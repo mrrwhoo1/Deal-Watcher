@@ -76,6 +76,25 @@ journalctl --user -u phone-deal-watcher -f
 ```
 > Note: for desktop notifications from a user service, the service needs access to your desktop session (usually fine on a logged-in desktop).
 
+## Filter by listing age (how far back)
+You can control how old a listing can be:
+
+In `config.yaml`:
+```yaml
+watcher:
+  max_age_days: 7   # only listings from the last 7 days (1 = 24h). Use null to disable.
+  skip_if_age_unknown: false
+```
+
+Or override per run:
+```bash
+python watcher.py --once --max-age-days 1   # last 24 hours
+python watcher.py --once --max-age-days 7   # last week
+python watcher.py --max-age-days 30         # last month
+```
+
+Note: age is parsed from the listing's "Listed X ago" text when Facebook shows it.
+
 ## Notes / safety
 - Facebook has no public Marketplace API; this uses browser automation and may break if Facebook changes the UI. Selectors are best-effort.
 - Poll conservatively (5-10 min). Do not run many parallel searches aggressively.

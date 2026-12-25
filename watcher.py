@@ -50,6 +50,8 @@ class Listing:
     matched_model: str | None
     is_hot: bool
     reason: str
+    age_text: str = ""
+    age_days: float | None = None
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -159,6 +161,37 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text.lower()).strip()
 
 
+def parse_age_days(text: str) -> float | None:
+    """Parse a Facebook-style relative age like 'Listed 2 days ago' into days (float)."""
+    if not text:
+        return None
+    t = normalize(text)
+    if "just now" in t or "moment" in t:
+        return 0.0
+    m = re.search(
+        r"(?:listed\s+)?(?:about\s+)?(a|an|\d+)\s*(minute|min|hour|hr|day|week|wk|month|year)s?\s+ago",
+        t,
+    )
+    if not m:
+        return None
+    n_raw, unit = m.group(1), m.group(2)
+    n = 1.0 if n_raw in ("a", "an") else float(int(n_raw))
+    unit = unit.lower()
+    if unit in ("minute", "min"):
+        return n / (60 * 24)
+    if unit in ("hour", "hr"):
+        return n / 24
+    if unit == "day":
+        return n
+    if unit in ("week", "wk"):
+        return n * 7
+    if unit == "month":
+        return n * 30
+    if unit == "year":
+        return n * 365
+    return None
+
+
 def parse_price_zmw(text: str) -> int | None:
     # Handles "ZMW3,500", "K3,500", "K 3 500", "ZK 3500", "3500" etc.
     t = text.upper().replace("\xa0", " ")
@@ -232,6 +265,7 @@ def evaluate_listing(
     title = (raw.get("title") or "").strip()
     price_text = (raw.get("price_text") or "").strip()
     location = (raw.get("location") or "").strip()
+    age_text = (raw.get("age_text") or "").strip()
     url = raw.get("url") or ""
     if not title or not url:
         return None
@@ -263,6 +297,25 @@ def evaluate_listing(
     if price < min_price or price > max_price:
         return None
 
+    # Age filter (how far back to look).
+    watcher = config.get("watcher") or {}
+    max_age_days = watcher.get("max_age_days", None)
+    skip_if_age_unknown = bool(watcher.get("skip_if_age_unknown", False))
+    age_days = parse_age_days(age_text)
+    if max_age_days is not None:
+        try:
+            max_age_days = float(max_age_days)
+        except Exception:
+            max_age_days = None
+    if max_age_days is not None:
+        if age_days is None:
+            if skip_if_age_unknown:
+                logging.info("Skip unknown age (max_age_days=%s): %s", max_age_days, title)
+                return None
+        elif age_days > max_age_days:
+            logging.info("Skip too old (%.1fd > %.1fd): %s | %s", age_days, max_age_days, title, age_text)
+            return None
+
     great_deals = config.get("great_deals", {}) or {}
     model_key, great_price = pick_great_deal_model(title, great_deals)
     is_hot = bool(great_price is not None and price <= great_price)
@@ -271,6 +324,8 @@ def evaluate_listing(
         f"matched '{matched}'",
         f"price {config.get('currency', 'ZMW')} {price}",
     ]
+    if age_text:
+        reason_parts.append(f"age: {age_text}")
     if model_key and great_price is not None:
         reason_parts.append(
             f"target {model_key} <= {great_price} ({'HOT' if is_hot else 'ok'})"
@@ -288,6 +343,8 @@ def evaluate_listing(
         matched_model=model_key or matched,
         is_hot=is_hot,
         reason=reason,
+        age_text=age_text,
+        age_days=age_days,
     )
 
 
@@ -324,7 +381,8 @@ def shutil_which(name: str) -> str | None:
 
 def send_desktop_notification(listing: Listing) -> bool:
     title = "HOT phone deal" if listing.is_hot else "Phone deal found"
-    body = f"{listing.title}\n{listing.price_text} {('- ' + listing.location) if listing.location else ''}\n{listing.url}"
+    age_line = f"\n{listing.age_text}" if listing.age_text else ""
+    body = f"{listing.title}\n{listing.price_text} {('- ' + listing.location) if listing.location else ''}{age_line}\n{listing.url}"
     urgency = "critical" if listing.is_hot else "normal"
 
     # Play a sound regardless (non-blocking) so you get an audible cue.
@@ -466,6 +524,7 @@ def send_email(config: dict[str, Any], listing: Listing) -> None:
                 f"Title: {listing.title}",
                 f"Price: {listing.price_text} (parsed: {listing.price_zmw} ZMW)",
                 f"Location: {listing.location or 'n/a'}",
+                f"Age: {listing.age_text or 'unknown'}",
                 f"Matched: {listing.matched_model or 'n/a'}",
                 f"Why: {listing.reason}",
                 f"Link: {listing.url}",
@@ -581,6 +640,13 @@ def collect_listings_from_search(
                 location = ln
                 break
 
+        # Age: Facebook often shows "Listed X days ago" / "Listed a week ago" etc.
+        age_text = ""
+        for ln in lines:
+            if re.search(r"\b(ago|just now|minute|min|hour|hr|day|week|wk|month|year)s?\b", ln.lower()):
+                age_text = ln
+                break
+
         # Fallback: use image alt if present
         if not title:
             try:
@@ -600,6 +666,7 @@ def collect_listings_from_search(
                 "title": title,
                 "price_text": price_text,
                 "location": location,
+                "age_text": age_text,
                 "url": url,
             }
         )
@@ -706,10 +773,19 @@ def main() -> None:
         action="store_true",
         help="Send a test desktop/email alert and exit",
     )
+    parser.add_argument(
+        "--max-age-days",
+        type=float,
+        default=None,
+        help="Only alert on listings posted within this many days (overrides config). Example: 1, 7, 30",
+    )
     args = parser.parse_args()
 
     config_path = Path(args.config).resolve()
     config = load_config(config_path)
+    if args.max_age_days is not None:
+        config.setdefault("watcher", {})
+        config["watcher"]["max_age_days"] = args.max_age_days
 
     watcher = config.get("watcher") or {}
     db_path = BASE_DIR / str(watcher.get("db_path", "deals.db"))
