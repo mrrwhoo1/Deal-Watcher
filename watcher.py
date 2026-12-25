@@ -34,7 +34,72 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_CONFIG = BASE_DIR / "config.yaml"
+FROZEN = bool(getattr(sys, "frozen", False))
+RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
+
+
+def get_data_dir() -> Path:
+    """Writable directory for config/db/logs/profile (persistent in packaged builds)."""
+    if not FROZEN:
+        return BASE_DIR
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or Path.home())
+        return base / "PhoneDealWatcher"
+    return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "phone-deal-watcher"
+
+
+DATA_DIR = get_data_dir()
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DEFAULT_CONFIG = DATA_DIR / "config.yaml"
+
+
+def ensure_default_config() -> Path:
+    """Create config.yaml on first run of a packaged build."""
+    if not DEFAULT_CONFIG.exists():
+        example = RESOURCE_DIR / "config.example.yaml"
+        if example.exists():
+            import shutil
+
+            shutil.copyfile(example, DEFAULT_CONFIG)
+        else:
+            save_config(DEFAULT_CONFIG, {})
+    return DEFAULT_CONFIG
+
+
+def ensure_chromium() -> None:
+    """Make sure Playwright's Chromium binary is installed before launching.
+
+    Packaged builds ship the Playwright driver but download Chromium once on
+    first run into DATA_DIR/ms-playwright so the exe stays reasonably small.
+    """
+    if FROZEN:
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(DATA_DIR / "ms-playwright")
+
+    try:
+        from playwright._impl._driver import compute_driver_executable, get_driver_env
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            exe = Path(p.chromium.executable_path)
+            if exe.exists():
+                return
+        node, cli = compute_driver_executable()
+        env = get_driver_env()
+        if FROZEN:
+            env["PLAYWRIGHT_BROWSERS_PATH"] = str(DATA_DIR / "ms-playwright")
+        logging.info("Chromium not found. Downloading it (one-time, ~150MB)...")
+        kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.run([node, cli, "install", "chromium"], env=env, check=True, **kwargs)
+        logging.info("Chromium installed.")
+    except Exception as e:
+        logging.error(
+            "Could not auto-install Chromium: %s. "
+            "Run `python -m playwright install chromium` or check your internet connection.",
+            e,
+        )
+        raise
 
 
 @dataclass
@@ -67,13 +132,13 @@ def save_config(path: Path, config: dict[str, Any]) -> None:
 
 def setup_logging(log_path: Path) -> None:
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    handlers = [logging.FileHandler(log_path, encoding="utf-8")]
+    if sys.stdout is not None:
+        handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
-        handlers=[
-            logging.FileHandler(log_path, encoding="utf-8"),
-            logging.StreamHandler(sys.stdout),
-        ],
+        handlers=handlers,
     )
 
 
@@ -759,7 +824,7 @@ def run_once(
     config: dict[str, Any], conn: sqlite3.Connection, *, login_mode: bool = False
 ) -> int:
     watcher = config.get("watcher") or {}
-    profile_dir = BASE_DIR / str(watcher.get("profile_dir", ".fb_profile"))
+    profile_dir = DATA_DIR / str(watcher.get("profile_dir", ".fb_profile"))
     headless = bool(watcher.get("headless", True))
     if login_mode:
         headless = False
@@ -768,6 +833,7 @@ def run_once(
     if not search_urls:
         raise SystemExit("No search_urls configured in config.yaml")
 
+    ensure_chromium()
     new_alerts = 0
     with sync_playwright() as p:
         context = p.chromium.launch_persistent_context(
@@ -868,14 +934,16 @@ def main() -> None:
     args = parser.parse_args()
 
     config_path = Path(args.config).resolve()
+    if not config_path.exists() and config_path == DEFAULT_CONFIG:
+        ensure_default_config()
     config = load_config(config_path)
     if args.max_age_days is not None:
         config.setdefault("watcher", {})
         config["watcher"]["max_age_days"] = args.max_age_days
 
     watcher = config.get("watcher") or {}
-    db_path = BASE_DIR / str(watcher.get("db_path", "deals.db"))
-    log_path = BASE_DIR / str(watcher.get("log_path", "watcher.log"))
+    db_path = DATA_DIR / str(watcher.get("db_path", "deals.db"))
+    log_path = DATA_DIR / str(watcher.get("log_path", "watcher.log"))
     setup_logging(log_path)
 
     if args.gui:
@@ -901,7 +969,7 @@ def main() -> None:
         logging.info("Test alert %s.", "sent" if ok else "FAILED (see warnings above)")
         return
 
-    lock_path = BASE_DIR / ".watcher.lock"
+    lock_path = DATA_DIR / ".watcher.lock"
     lock_fh = acquire_lock(lock_path)
 
     conn = init_db(db_path)
