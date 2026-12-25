@@ -1,0 +1,18 @@
+[Unit]
+Description=Phone Deal Watcher (Facebook Marketplace)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/mrrwhoo/projects/phone-deal-watcher
+ExecStart=/home/mrrwhoo/projects/phone-deal-watcher/.venv/bin/python watcher.py
+Restart=always
+RestartSec=30
+# Needed for desktop notifications on many Linux desktops.
+# Adjust DISPLAY if your session uses a different one (echo $DISPLAY).
+Environment=DISPLAY=:1
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%U/bus
+
+[Install]
+WantedBy=default.target
