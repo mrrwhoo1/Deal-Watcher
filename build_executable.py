@@ -5,7 +5,7 @@ Output:
     Linux:   dist/DealWatcher
     Windows: dist/DealWatcher.exe
 
-The bundled app includes Python, PySide6 and the Playwright driver.
+The bundled app includes Python and the Playwright driver (no Qt).
 Chromium itself is downloaded once on first launch into the app's data folder.
 """
 
