@@ -81,7 +81,7 @@ GitHub Actions (`.github/workflows/build.yml`) builds both OS executables on ver
 ![Logs](screenshots/25-12-2026/logs.png)
 
 ## Desktop GUI (Linux & Windows)
-A Qt/PySide6 GUI shares the exact same `watcher.py` core (config, scraping, filtering, alerts, SQLite).
+A lightweight local web GUI (opens in your browser, no Qt dependency) shares the exact same `watcher.py` core (config, scraping, filtering, alerts, SQLite).
 
 Launch it with:
 ```bash
@@ -89,6 +89,7 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 python desktop_gui.py
 # or: python watcher.py --gui
 ```
+Then open the printed URL (http://127.0.0.1:8765/).
 
 Windows setup (PowerShell):
 ```powershell
@@ -102,7 +103,7 @@ python desktop_gui.py
 GUI tabs:
 - **Dashboard** — Start/Stop 24/7 watcher, Scan Now, Facebook Login (one-time), Test Alert
 - **Preferences** — edit search URLs, price range, max listing age, keywords, great-deal caps, timing, desktop/email alerts; click **Save Preferences** (changes apply on the next scan)
-- **Deals** — browse saved matches with prices, age, location, HOT flag; double-click a row to open its Facebook link
+- **Deals** — browse saved matches with prices, age, location, HOT flag; open the Facebook link
 - **Logs** — live log view
 
 The GUI and CLI share a lock file (`.watcher.lock`), so only one watcher runs at a time.
