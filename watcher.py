@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Facebook Marketplace phone-deal watcher for Lusaka, Zambia.
+"""Facebook Marketplace phone-deal watcher
 
 - Polls configured Marketplace search URLs with Playwright (persistent profile)
 - Filters listings by keywords/price/exclusions
 - Alerts via desktop notification and/or email
 - Stores seen listings in SQLite to avoid duplicates
 
-This is best-effort: Facebook's DOM changes often. Use conservatively.
+This is best-effort: Facebook's DOM changes often.
 """
 
 from __future__ import annotations
@@ -76,14 +76,16 @@ def acquire_lock(lock_path: Path):
     try:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        logging.error("Another watcher instance is already running (lock: %s). Exiting.", lock_path)
+        logging.error(
+            "Another watcher instance is already running (lock: %s). Exiting.",
+            lock_path,
+        )
         sys.exit(1)
     f.seek(0)
     f.truncate()
     f.write(str(os.getpid()))
     f.flush()
     return f
-
 
 
 def init_db(db_path: Path) -> sqlite3.Connection:
@@ -208,7 +210,9 @@ def is_excluded(text: str, exclude_keywords: list[str]) -> str | None:
     return keyword_match(text, exclude_keywords)
 
 
-def pick_great_deal_model(title: str, great_deals: dict[str, Any]) -> tuple[str | None, int | None]:
+def pick_great_deal_model(
+    title: str, great_deals: dict[str, Any]
+) -> tuple[str | None, int | None]:
     t = normalize(title)
     # Prefer longer/more specific keys first.
     for model in sorted(great_deals.keys(), key=lambda x: len(x), reverse=True):
@@ -263,7 +267,10 @@ def evaluate_listing(
     model_key, great_price = pick_great_deal_model(title, great_deals)
     is_hot = bool(great_price is not None and price <= great_price)
 
-    reason_parts = [f"matched '{matched}'", f"price {config.get('currency','ZMW')} {price}"]
+    reason_parts = [
+        f"matched '{matched}'",
+        f"price {config.get('currency', 'ZMW')} {price}",
+    ]
     if model_key and great_price is not None:
         reason_parts.append(
             f"target {model_key} <= {great_price} ({'HOT' if is_hot else 'ok'})"
@@ -311,6 +318,7 @@ def _play_alert_sound() -> None:
 def shutil_which(name: str) -> str | None:
     # tiny local helper to avoid importing shutil at top-level in older edits
     import shutil
+
     return shutil.which(name)
 
 
@@ -325,32 +333,16 @@ def send_desktop_notification(listing: Listing) -> bool:
     # 1) notify-send (common on most Linux desktops)
     try:
         r = subprocess.run(
-            ["notify-send", "-a", "PhoneDealWatcher", "-u", urgency, "-t", "15000", title, body],
-            check=False,
-            timeout=4,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        if r.returncode == 0:
-            return True
-        logging.warning("notify-send exited %s: %s", r.returncode, (r.stderr or "").strip())
-    except FileNotFoundError:
-        logging.warning("notify-send not found. Install libnotify (e.g. `sudo pacman -S libnotify` or `sudo apt install libnotify-bin`).")
-    except subprocess.TimeoutExpired:
-        logging.warning("notify-send timed out (notification daemon may not be responding).")
-    except Exception as e:
-        logging.warning("notify-send failed: %s", e)
-
-    # 2) gdbus fallback (GNOME / works on many systems with DBus notifications)
-    try:
-        r = subprocess.run(
             [
-                "gdbus", "call", "--session",
-                "--dest", "org.freedesktop.Notifications",
-                "--object-path", "/org/freedesktop/Notifications",
-                "--method", "org.freedesktop.Notifications.Notify",
-                "PhoneDealWatcher", "0", "phone", title, body, "[]", "{}", "15000",
+                "notify-send",
+                "-a",
+                "PhoneDealWatcher",
+                "-u",
+                urgency,
+                "-t",
+                "15000",
+                title,
+                body,
             ],
             check=False,
             timeout=4,
@@ -360,7 +352,53 @@ def send_desktop_notification(listing: Listing) -> bool:
         )
         if r.returncode == 0:
             return True
-        logging.warning("gdbus notify failed (%s): %s", r.returncode, (r.stderr or "").strip())
+        logging.warning(
+            "notify-send exited %s: %s", r.returncode, (r.stderr or "").strip()
+        )
+    except FileNotFoundError:
+        logging.warning(
+            "notify-send not found. Install libnotify (e.g. `sudo pacman -S libnotify` or `sudo apt install libnotify-bin`)."
+        )
+    except subprocess.TimeoutExpired:
+        logging.warning(
+            "notify-send timed out (notification daemon may not be responding)."
+        )
+    except Exception as e:
+        logging.warning("notify-send failed: %s", e)
+
+    # 2) gdbus fallback (GNOME / works on many systems with DBus notifications)
+    try:
+        r = subprocess.run(
+            [
+                "gdbus",
+                "call",
+                "--session",
+                "--dest",
+                "org.freedesktop.Notifications",
+                "--object-path",
+                "/org/freedesktop/Notifications",
+                "--method",
+                "org.freedesktop.Notifications.Notify",
+                "PhoneDealWatcher",
+                "0",
+                "phone",
+                title,
+                body,
+                "[]",
+                "{}",
+                "15000",
+            ],
+            check=False,
+            timeout=4,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if r.returncode == 0:
+            return True
+        logging.warning(
+            "gdbus notify failed (%s): %s", r.returncode, (r.stderr or "").strip()
+        )
     except FileNotFoundError:
         pass
     except Exception as e:
@@ -369,7 +407,14 @@ def send_desktop_notification(listing: Listing) -> bool:
     # 3) KDE fallback
     try:
         r = subprocess.run(
-            ["kdialog", "--title", "PhoneDealWatcher", "--passivepopup", f"{title}\n{body}", "15"],
+            [
+                "kdialog",
+                "--title",
+                "PhoneDealWatcher",
+                "--passivepopup",
+                f"{title}\n{body}",
+                "15",
+            ],
             check=False,
             timeout=4,
             stdout=subprocess.DEVNULL,
@@ -387,7 +432,11 @@ def send_desktop_notification(listing: Listing) -> bool:
         sys.stdout.flush()
     except Exception:
         pass
-    logging.warning("Desktop popup could not be delivered (sound was played). Deal: %s | %s", title, body.replace("\n", " | "))
+    logging.warning(
+        "Desktop popup could not be delivered (sound was played). Deal: %s | %s",
+        title,
+        body.replace("\n", " | "),
+    )
     # Popup failed; sound/bell was attempted. Return False so caller knows popup didn't work.
     return False
 
@@ -451,7 +500,9 @@ def alert(config: dict[str, Any], listing: Listing) -> bool:
     return did
 
 
-def collect_listings_from_search(page, search_url: str, max_items: int) -> list[dict[str, str]]:
+def collect_listings_from_search(
+    page, search_url: str, max_items: int
+) -> list[dict[str, str]]:
     """Collect listing cards from a Marketplace search results page.
 
     Facebook's markup is dynamic; we use resilient heuristics:
@@ -495,7 +546,12 @@ def collect_listings_from_search(page, search_url: str, max_items: int) -> list[
             text = ""
         if not text:
             try:
-                text = (a.locator("xpath=ancestor::*[self::div][1]").inner_text(timeout=1000) or "").strip()
+                text = (
+                    a.locator("xpath=ancestor::*[self::div][1]").inner_text(
+                        timeout=1000
+                    )
+                    or ""
+                ).strip()
             except Exception:
                 text = ""
 
@@ -505,7 +561,9 @@ def collect_listings_from_search(page, search_url: str, max_items: int) -> list[
         title = ""
         location = ""
         for ln in lines:
-            if not price_text and re.search(r"(ZMW|ZMK|K\s*[0-9]|^\s*[0-9][0-9,\. ]+$)", ln.upper()):
+            if not price_text and re.search(
+                r"(ZMW|ZMK|K\s*[0-9]|^\s*[0-9][0-9,\. ]+$)", ln.upper()
+            ):
                 price_text = ln
                 continue
         # Title: first non-price, reasonably long line
@@ -549,7 +607,9 @@ def collect_listings_from_search(page, search_url: str, max_items: int) -> list[
     return results
 
 
-def run_once(config: dict[str, Any], conn: sqlite3.Connection, *, login_mode: bool = False) -> int:
+def run_once(
+    config: dict[str, Any], conn: sqlite3.Connection, *, login_mode: bool = False
+) -> int:
     watcher = config.get("watcher") or {}
     profile_dir = BASE_DIR / str(watcher.get("profile_dir", ".fb_profile"))
     headless = bool(watcher.get("headless", True))
@@ -572,15 +632,21 @@ def run_once(config: dict[str, Any], conn: sqlite3.Connection, *, login_mode: bo
         page.set_default_timeout(30000)
 
         if login_mode:
-            logging.info("Login mode: opening Facebook Marketplace. Log in, then close the window or wait.")
-            page.goto("https://www.facebook.com/marketplace/", wait_until="domcontentloaded")
+            logging.info(
+                "Login mode: opening Facebook Marketplace. Log in, then close the window or wait."
+            )
+            page.goto(
+                "https://www.facebook.com/marketplace/", wait_until="domcontentloaded"
+            )
             # Give the user time to log in manually.
             page.wait_for_timeout(120000)  # 2 minutes
 
         for search_url in search_urls:
             logging.info("Checking: %s", search_url)
             try:
-                raw_items = collect_listings_from_search(page, search_url, max_per_search)
+                raw_items = collect_listings_from_search(
+                    page, search_url, max_per_search
+                )
             except PlaywrightTimeoutError as e:
                 logging.warning("Timeout loading %s: %s", search_url, e)
                 continue
@@ -607,9 +673,13 @@ def run_once(config: dict[str, Any], conn: sqlite3.Connection, *, login_mode: bo
                 if notified:
                     mark_notified(conn, listing.listing_id)
                 new_alerts += 1
-                logging.info("NEW DEAL%s: %s | %s | %s",
-                             " (HOT)" if listing.is_hot else "",
-                             listing.title, listing.price_text, listing.url)
+                logging.info(
+                    "NEW DEAL%s: %s | %s | %s",
+                    " (HOT)" if listing.is_hot else "",
+                    listing.title,
+                    listing.price_text,
+                    listing.url,
+                )
 
             # small pause between searches
             time.sleep(random.uniform(2, 5))
@@ -619,11 +689,23 @@ def run_once(config: dict[str, Any], conn: sqlite3.Connection, *, login_mode: bo
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Watch Facebook Marketplace for phone deals.")
-    parser.add_argument("--config", default=str(DEFAULT_CONFIG), help="Path to config.yaml")
+    parser = argparse.ArgumentParser(
+        description="Watch Facebook Marketplace for phone deals."
+    )
+    parser.add_argument(
+        "--config", default=str(DEFAULT_CONFIG), help="Path to config.yaml"
+    )
     parser.add_argument("--once", action="store_true", help="Run one scan and exit")
-    parser.add_argument("--login", action="store_true", help="Open non-headless for Facebook login, then scan")
-    parser.add_argument("--test-alert", action="store_true", help="Send a test desktop/email alert and exit")
+    parser.add_argument(
+        "--login",
+        action="store_true",
+        help="Open non-headless for Facebook login, then scan",
+    )
+    parser.add_argument(
+        "--test-alert",
+        action="store_true",
+        help="Send a test desktop/email alert and exit",
+    )
     args = parser.parse_args()
 
     config_path = Path(args.config).resolve()
@@ -655,7 +737,12 @@ def main() -> None:
     lock_fh = acquire_lock(lock_path)
 
     conn = init_db(db_path)
-    logging.info("Phone Deal Watcher started. config=%s db=%s pid=%s", config_path, db_path, os.getpid())
+    logging.info(
+        "Phone Deal Watcher started. config=%s db=%s pid=%s",
+        config_path,
+        db_path,
+        os.getpid(),
+    )
 
     interval = int(watcher.get("interval_minutes", 7))
     jitter = int(watcher.get("jitter_seconds", 30))
