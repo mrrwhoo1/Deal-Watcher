@@ -66,6 +66,20 @@ python build_executable.py
 ```
 GitHub Actions (`.github/workflows/build.yml`) builds both OS executables on version tags (`v*`).
 
+## Screenshots
+
+### Dashboard
+![Dashboard](screenshots/25-12-2026/dashboard.png)
+
+### Preferences
+![Preferences](screenshots/25-12-2026/preferences.png)
+
+### Deals
+![Deals](screenshots/25-12-2026/deals.png)
+
+### Logs
+![Logs](screenshots/25-12-2026/logs.png)
+
 ## Desktop GUI (Linux & Windows)
 A Qt/PySide6 GUI shares the exact same `watcher.py` core (config, scraping, filtering, alerts, SQLite).
 
