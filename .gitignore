@@ -1,11 +1,9 @@
-.venv/
-.fb_profile/
+# Build output
+dist-go/
+
+# Local runtime data (may contain credentials / Facebook session)
+config.yaml
 deals.db
 watcher.log
-__pycache__/
-*.pyc
-config.yaml
 .watcher.lock
-dist/
-build/
-DealWatcher.spec
+.fb_profile/

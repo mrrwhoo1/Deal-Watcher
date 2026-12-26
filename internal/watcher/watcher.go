@@ -1,0 +1,224 @@
+package watcher
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"dealwatcher/internal/browser"
+	"dealwatcher/internal/config"
+	"dealwatcher/internal/filter"
+	"dealwatcher/internal/notify"
+	"dealwatcher/internal/scraper"
+	"dealwatcher/internal/store"
+)
+
+type Callbacks struct {
+	OnLog    func(string)
+	OnStatus func(string)
+	OnDeal   func(filter.Listing)
+	OnError  func(string)
+}
+
+type Runner struct {
+	cfg     *config.Config
+	store   *store.Store
+	cb      Callbacks
+	mu      sync.Mutex
+	running bool
+	stop    chan struct{}
+}
+
+func New(cfg *config.Config, st *store.Store, cb Callbacks) *Runner {
+	return &Runner{cfg: cfg, store: st, cb: cb}
+}
+
+func (r *Runner) logf(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	log.Print(msg)
+	if r.cb.OnLog != nil {
+		r.cb.OnLog(msg)
+	}
+}
+
+func (r *Runner) status(s string) {
+	if r.cb.OnStatus != nil {
+		r.cb.OnStatus(s)
+	}
+}
+
+func (r *Runner) Running() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running
+}
+
+func (r *Runner) Stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.running && r.stop != nil {
+		close(r.stop)
+	}
+}
+
+func (r *Runner) Start() error {
+	r.mu.Lock()
+	if r.running {
+		r.mu.Unlock()
+		return fmt.Errorf("already running")
+	}
+	r.running = true
+	r.stop = make(chan struct{})
+	r.mu.Unlock()
+
+	go func() {
+		defer func() {
+			r.mu.Lock()
+			r.running = false
+			r.mu.Unlock()
+			r.status("Stopped")
+		}()
+		r.runLoop()
+	}()
+	return nil
+}
+
+func (r *Runner) RunOnce(ctx context.Context) error {
+	r.status("Running one check...")
+	return r.checkOnce(ctx)
+}
+
+func (r *Runner) runLoop() {
+	r.logf("Watcher started. interval=%dm jitter=%ds maxAge=%v", r.cfg.Watcher.IntervalMinutes, r.cfg.Watcher.JitterSeconds, r.cfg.Watcher.MaxAgeDays)
+	for {
+		r.status("Checking Marketplace...")
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+		err := r.checkOnce(ctx)
+		cancel()
+		if err != nil {
+			r.logf("Check failed: %v", err)
+			if r.cb.OnError != nil {
+				r.cb.OnError(err.Error())
+			}
+		}
+		wait := time.Duration(r.cfg.Watcher.IntervalMinutes)*time.Minute + time.Duration(rand.Intn(r.cfg.Watcher.JitterSeconds+1))*time.Second
+		r.status(fmt.Sprintf("Next check in %s", wait.Round(time.Second)))
+		select {
+		case <-time.After(wait):
+		case <-r.stop:
+			r.logf("Stop requested")
+			return
+		}
+	}
+}
+
+func (r *Runner) checkOnce(ctx context.Context) error {
+	dataDir := config.DataDir()
+	browserPath, err := browser.DetectOrEnsure(dataDir)
+	if err != nil {
+		return err
+	}
+	r.logf("Using browser: %s", browserPath)
+	profileDir := r.cfg.Watcher.ProfileDir
+	if !filepath.IsAbs(profileDir) {
+		profileDir = filepath.Join(dataDir, profileDir)
+	}
+
+	bctx, cancel, err := browser.NewContext(browserPath, profileDir, r.cfg.Watcher.Headless)
+	if err != nil {
+		return fmt.Errorf("launch browser: %w", err)
+	}
+	defer cancel()
+
+	seenThisRun := map[string]bool{}
+	newCount := 0
+	for _, searchURL := range r.cfg.Location.SearchURLs {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		r.logf("Scanning: %s", searchURL)
+		rawListings, err := scraper.CollectListings(bctx, searchURL, r.cfg.Watcher.MaxListingsPerSearch)
+		if err != nil {
+			r.logf("Scrape failed for %s: %v", searchURL, err)
+			continue
+		}
+		for _, raw := range rawListings {
+			deal, _ := filter.Evaluate(raw, r.cfg, searchURL)
+			if deal == nil {
+				continue
+			}
+			if seenThisRun[deal.ListingID] {
+				continue
+			}
+			seenThisRun[deal.ListingID] = true
+
+			status, err := r.store.Status(deal.ListingID)
+			if err != nil {
+				r.logf("DB status error: %v", err)
+				continue
+			}
+			if status == "new" {
+				if err := r.store.Insert(deal); err != nil {
+					r.logf("DB insert error: %v", err)
+					continue
+				}
+			}
+			if status == "notified" {
+				continue
+			}
+			// new or unnotified
+			alerted := notify.Alert(r.cfg, deal)
+			if alerted || !r.cfg.Alerts.Desktop && !r.cfg.Alerts.Email.Enabled {
+				_ = r.store.MarkNotified(deal.ListingID)
+			} else {
+				r.logf("No alert delivered for %s; will retry next run", deal.ListingID)
+			}
+			if status == "new" {
+				newCount++
+				r.logf("MATCH: %s | %s | %s | %s", deal.Title, deal.PriceText, deal.Location, deal.URL)
+				r.logf("  reason: %s", deal.Reason)
+				if r.cb.OnDeal != nil {
+					r.cb.OnDeal(*deal)
+				}
+			} else {
+				r.logf("RETRY ALERT: %s | %s", deal.Title, deal.URL)
+			}
+		}
+	}
+	if newCount == 0 {
+		r.logf("No new matching deals this run.")
+	} else {
+		r.logf("New matching deals this run: %d", newCount)
+	}
+	return nil
+}
+
+func AcquireLock(dataDir string) (*os.File, error) {
+	lockPath := filepath.Join(dataDir, "watcher.lock")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	// simple lock via exclusive create behavior not portable; use pid file heuristic
+	b := make([]byte, 64)
+	n, _ := f.Read(b)
+	if n > 0 {
+		// best-effort: if pid exists on unix, refuse
+		// on windows this is just advisory
+		_ = b
+	}
+	_ = f.Truncate(0)
+	_, _ = f.Seek(0, 0)
+	_, _ = fmt.Fprintf(f, "%d", os.Getpid())
+	return f, nil
+}

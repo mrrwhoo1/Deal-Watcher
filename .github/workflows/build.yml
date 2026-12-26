@@ -1,4 +1,4 @@
-name: Build executables
+name: Build Go executables
 
 on:
   push:
@@ -11,49 +11,52 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            artifact: DealWatcher-linux
-            exe: dist/DealWatcher
-          - os: windows-latest
-            artifact: DealWatcher-windows.exe
-            exe: dist/DealWatcher.exe
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.11"
-      - name: Install build dependencies
+          go-version: "1.25"
+
+      - name: Install Linux and Windows build dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-build.txt
-      - name: Build executable
-        run: python build_executable.py
+          sudo apt-get update
+          sudo apt-get install -y gcc pkg-config libgl1-mesa-dev xorg-dev libxkbcommon-dev gcc-mingw-w64-x86-64
+
+      - name: Build Linux executable
+        run: |
+          mkdir -p dist-go
+          CGO_ENABLED=1 go build -ldflags="-s -w" -o dist-go/DealWatcher-linux ./cmd/dealwatcher
+
+      - name: Build Windows executable
+        run: |
+          CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
+            go build -ldflags="-s -w -H=windowsgui" -o dist-go/DealWatcher-windows.exe ./cmd/dealwatcher
+
+      - name: Install UPX
+        run: |
+          curl -L -s -o /tmp/upx.tar.xz https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz
+          tar -C /tmp -xf /tmp/upx.tar.xz
+          sudo cp /tmp/upx-4.2.4-amd64_linux/upx /usr/local/bin/upx
+
+      - name: Compress executables
+        run: |
+          upx --best -o dist-go/DealWatcher-linux.upx dist-go/DealWatcher-linux
+          upx --best -o dist-go/DealWatcher-windows.upx.exe dist-go/DealWatcher-windows.exe
+          stat -c '%n %s' dist-go/*
+
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.exe }}
+          name: dealwatcher-executables
+          path: |
+            dist-go/DealWatcher-linux.upx
+            dist-go/DealWatcher-windows.upx.exe
 
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: releases
-          merge-multiple: true
-      - name: Rename release files
-        run: |
-          mv releases/DealWatcher releases/DealWatcher-linux
-          mv releases/DealWatcher.exe releases/DealWatcher-windows.exe
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            releases/DealWatcher-linux
-            releases/DealWatcher-windows.exe
+            dist-go/DealWatcher-linux.upx
+            dist-go/DealWatcher-windows.upx.exe
