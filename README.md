@@ -29,13 +29,17 @@ The app uses your installed Chrome/Chromium/Edge/Brave via CDP. If no system bro
 
 ## GUI
 
-Native Fyne app with a dark theme and four pages:
+Native Fyne app with light/dark/system themes and six pages:
 
 - **Dashboard** — status, deal/alert counters, activity feed (deal alerts clickable), Start/Stop/Check now/Login
 - **Deals** — recent matched deals with price, posted age, open-link icon and clickable Marketplace rows
 - **Preferences** — price range, max listing age (today / 3 / 7 / 14 / 30 days / any), include listings with no posted date, include/exclude keywords
-- **Settings** — scan interval, headless browser, desktop notifications, dark/light mode, Facebook login, reset scanned deals, config/data folder shortcuts
-- **About** — version, developer, and GitHub links
+- **Settings** — scan interval, headless browser, desktop notifications, theme mode/color, location, Facebook login, reset scanned deals, config/data folder shortcuts
+- **About** — version, developer, GitHub links, and "Check for updates"
+
+## Updates
+
+On startup (and via **About → Check for updates**) the app queries the official GitHub Releases API for a newer version. Results are cached for 6 hours in the app data directory, and the **Download** button always opens the official `mrrwhoo1/Deal-Watcher` releases page. No personal data is sent; check failures never block the watcher.
 
 ## CLI flags
 
@@ -45,6 +49,7 @@ Native Fyne app with a dark theme and four pages:
 ./DealWatcher-linux.upx --once     # one scan and exit
 ./DealWatcher-linux.upx --login    # visible browser for Facebook login, then one scan
 ./DealWatcher-linux.upx --test-alert
+./DealWatcher-linux.upx --version
 ./DealWatcher-linux.upx --help
 ```
 

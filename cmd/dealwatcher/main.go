@@ -7,15 +7,22 @@ import (
 
 	"dealwatcher/internal/app"
 	"dealwatcher/internal/gui"
+	"dealwatcher/internal/update"
 )
 
 func main() {
+	version := flag.Bool("version", false, "Print version and exit")
 	runOnce := flag.Bool("once", false, "Run one scan and exit")
 	testAlert := flag.Bool("test-alert", false, "Send a test alert and exit")
 	loginFlag := flag.Bool("login", false, "Open a visible browser for Facebook login, then scan once")
 	headless := flag.Bool("headless", false, "Run in CLI mode without GUI")
 	cli := flag.Bool("cli", false, "Run in CLI loop mode without GUI")
 	flag.Parse()
+
+	if *version {
+		fmt.Println("Deal Watcher", update.CurrentVersion)
+		return
+	}
 
 	cfg, cfgPath, err := app.Load()
 	if err != nil {
