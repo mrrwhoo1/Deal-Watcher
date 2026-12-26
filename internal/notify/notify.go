@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -8,8 +9,10 @@ import (
 	"net"
 	"net/smtp"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +23,11 @@ import (
 var (
 	desktopFails         atomic.Int32
 	desktopDisabledUntil atomic.Int64
+	notificationLinks    sync.Map // uint32 notification ID -> listing URL
+	listenOnce           sync.Once
+	actionInvokedRe      = regexp.MustCompile(`ActionInvoked\(uint32\s+(\d+),\s*'([^']*)'\)`)
+	notificationClosedRe = regexp.MustCompile(`NotificationClosed\(uint32\s+(\d+),`)
+	notifyIDRe           = regexp.MustCompile(`\(uint32\s+(\d+),`)
 )
 
 func Alert(cfg *config.Config, l *filter.Listing) bool {
@@ -48,9 +56,9 @@ func Alert(cfg *config.Config, l *filter.Listing) bool {
 }
 
 func Desktop(l *filter.Listing) error {
-	title := "Phone deal found"
+	title := "Deal found"
 	if l.IsHot {
-		title = "HOT phone deal"
+		title = "HOT deal"
 	}
 	body := l.Title + "\n" + l.PriceText
 	if l.Location != "" {
@@ -63,38 +71,117 @@ func Desktop(l *filter.Listing) error {
 
 	switch runtime.GOOS {
 	case "linux":
-		// try notify-send first
-		if err := runCmd(3*time.Second, "notify-send", "-a", "PhoneDealWatcher", "-u", urgency(l.IsHot), "-t", "15000", title, body); err == nil {
-			return nil
-		}
-		// fallback gdbus
-		if err := runCmd(3*time.Second, "gdbus", "call", "--session",
+		listenOnce.Do(startActionListener)
+		// gdbus Notify with a "default" action lets clicking the popup open the listing.
+		out, err := runCmdOutput(4*time.Second, "gdbus", "call", "--session",
 			"--dest", "org.freedesktop.Notifications",
 			"--object-path", "/org/freedesktop/Notifications",
 			"--method", "org.freedesktop.Notifications.Notify",
-			"PhoneDealWatcher", "0", "phone", title, body, "[]", "{}", "15000"); err == nil {
+			"DealWatcher", "0", "phone", title, body, "['default', 'Open listing']", "{}", "15000")
+		if err == nil {
+			if m := notifyIDRe.FindStringSubmatch(out); m != nil {
+				notificationLinks.Store(m[1], l.URL)
+			}
 			return nil
 		}
+		// notify-send supports actions with -A and waits with -w, printing the chosen action.
+		started := make(chan error, 1)
+		go func() {
+			out, err := runCmdOutput(35*time.Second, "notify-send",
+				"-a", "DealWatcher", "-u", urgency(l.IsHot), "-t", "15000",
+				"-A", "default=Open listing", "-w", title, body)
+			if err == nil && strings.Contains(out, "default") {
+				openURL(l.URL)
+			}
+			started <- err
+		}()
+		select {
+		case <-started:
+			// notify-send exited quickly; try the remaining fallbacks below.
+		case <-time.After(400 * time.Millisecond):
+			return nil // still displayed, click handled by the goroutine
+		}
 		// kdialog
-		if err := runCmd(4*time.Second, "kdialog", "--title", "PhoneDealWatcher", "--passivepopup", title+"\n"+body, "15"); err == nil {
+		if err := runCmd(4*time.Second, "kdialog", "--title", "DealWatcher", "--passivepopup", title+"\n"+body, "15"); err == nil {
 			return nil
 		}
 		// sound fallback
-		_ = exec.Command("paplay", "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga").Start()
+		if cmd := exec.Command("paplay", "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"); cmd.Start() == nil {
+			go func() { _ = cmd.Wait() }()
+		}
 		return fmt.Errorf("all linux notification methods failed")
 	case "windows":
-		ps := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle='%s'; $n.BalloonTipText='%s'; $n.Visible=$true; $n.ShowBalloonTip(10000); Start-Sleep -Seconds 5; $n.Dispose()`,
-			psQuote(title), psQuote(body))
-		return runCmd(20*time.Second, "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
+		ps := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle='%s'; $n.BalloonTipText='%s'; $n.add_BalloonTipClicked({ Start-Process '%s' }); $n.Visible=$true; $n.ShowBalloonTip(10000); Start-Sleep -Seconds 10; $n.Dispose()`,
+			psQuote(title), psQuote(body), psQuote(l.URL))
+		return runCmd(25*time.Second, "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
 	default:
 		return fmt.Errorf("unsupported OS for desktop notifications")
 	}
 }
 
+// startActionListener watches Freedesktop ActionInvoked signals so clicking a
+// notification opens the matching Facebook Marketplace listing in the default browser.
+func startActionListener() {
+	go func() {
+		for {
+			ctx, cancel := context.WithCancel(context.Background())
+			cmd := exec.CommandContext(ctx, "gdbus", "monitor", "--session", "--dest", "org.freedesktop.Notifications")
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				cancel()
+				return
+			}
+			if err := cmd.Start(); err != nil {
+				cancel()
+				return
+			}
+			scanner := bufio.NewScanner(out)
+			for scanner.Scan() {
+				line := scanner.Text()
+				if m := actionInvokedRe.FindStringSubmatch(line); m != nil && (m[2] == "default" || m[2] == "0") {
+					if u, ok := notificationLinks.LoadAndDelete(m[1]); ok {
+						openURL(u.(string))
+					}
+				} else if m := notificationClosedRe.FindStringSubmatch(line); m != nil {
+					notificationLinks.Delete(m[1])
+				}
+			}
+			_ = cmd.Wait()
+			cancel()
+			time.Sleep(5 * time.Second)
+		}
+	}()
+}
+
+func openURL(raw string) {
+	if raw == "" {
+		return
+	}
+	var name string
+	var args []string
+	switch runtime.GOOS {
+	case "windows":
+		name, args = "rundll32", []string{"url.dll,FileProtocolHandler", raw}
+	case "darwin":
+		name, args = "open", []string{raw}
+	default:
+		name, args = "xdg-open", []string{raw}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, name, args...).Run()
+}
+
 func runCmd(timeout time.Duration, name string, args ...string) error {
+	_, err := runCmdOutput(timeout, name, args...)
+	return err
+}
+
+func runCmdOutput(timeout time.Duration, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).Run()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	return string(out), err
 }
 
 func urgency(hot bool) string {
