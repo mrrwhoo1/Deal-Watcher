@@ -28,10 +28,11 @@ import (
 	"dealwatcher/internal/filter"
 	"dealwatcher/internal/notify"
 	"dealwatcher/internal/store"
+	"dealwatcher/internal/update"
 	"dealwatcher/internal/watcher"
 )
 
-const appVersion = "1.0.0"
+const appVersion = update.CurrentVersion
 
 func do(fn func()) {
 	// Fyne v2.6+ provides fyne.Do. Use it.
@@ -134,6 +135,7 @@ func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 			do(ui.sync)
 		}
 	}()
+	go ui.checkUpdate(false) // cached check on startup, like MultiDL
 	w.ShowAndRun()
 }
 
@@ -617,6 +619,59 @@ func (ui *AppUI) show(i int) {
 	}
 }
 
+// checkUpdate queries GitHub Releases in the background (cached for 6 hours).
+// When force is true it ignores the cache and always reports the result.
+func (ui *AppUI) checkUpdate(force bool) {
+	go func() {
+		cache := filepath.Join(config.DataDir(), "update_cache.json")
+		info, err := update.Check(appVersion, cache, force)
+		if err != nil {
+			do(func() {
+				ui.appendLog("Update check failed: " + err.Error())
+				if force {
+					dialog.ShowError(err, ui.win)
+				}
+			})
+			return
+		}
+		do(func() {
+			if info == nil {
+				ui.appendLog("Update check: up to date")
+				if force {
+					dialog.ShowInformation("Update", "You are running the latest version ("+appVersion+").", ui.win)
+				}
+				return
+			}
+			ui.appendLog("Update available: " + info.Version)
+			ui.showUpdateDialog(info)
+		})
+	}()
+}
+
+func (ui *AppUI) showUpdateDialog(info *update.Info) {
+	notes := strings.TrimSpace(info.Notes)
+	if notes == "" {
+		notes = "A newer version of Deal Watcher is available."
+	}
+	label := widget.NewLabel(notes)
+	label.Wrapping = fyne.TextWrapWord
+	notesBox := container.NewVScroll(label)
+	notesBox.SetMinSize(fyne.NewSize(430, 180))
+	content := container.NewVBox(
+		text("Version "+info.Version+" is available (you have "+appVersion+").", cText, 14, true),
+		notesBox,
+	)
+	dialog.NewCustomConfirm("Update available: "+info.Version, "Download", "Later",
+		content, func(ok bool) {
+			if !ok {
+				return
+			}
+			if u, err := url.Parse(info.URL); err == nil {
+				_ = ui.fyneApp.OpenURL(u)
+			}
+		}, ui.win).Show()
+}
+
 func (ui *AppUI) aboutPage() fyne.CanvasObject {
 	repo, _ := url.Parse("https://github.com/mrrwhoo1/Deal-Watcher")
 	profile, _ := url.Parse("https://github.com/mrrwhoo1")
@@ -625,6 +680,7 @@ func (ui *AppUI) aboutPage() fyne.CanvasObject {
 	})
 	star.Importance = widget.HighImportance
 	dev := widget.NewButton("Developer's GitHub", func() { _ = ui.fyneApp.OpenURL(profile) })
+	check := widget.NewButtonWithIcon("Check for updates", theme.ViewRefreshIcon(), func() { ui.checkUpdate(true) })
 	body := container.NewVBox(
 		text("Version "+appVersion, cMuted, 14, false),
 		widget.NewSeparator(),
@@ -635,6 +691,7 @@ func (ui *AppUI) aboutPage() fyne.CanvasObject {
 		text("Enjoying Deal Watcher? A star on GitHub is the best way to rate it and support the project.", cMuted, 14, false),
 		pad(star, 0, 6),
 		dev,
+		check,
 	)
 	return page("About", "Deal Watcher "+appVersion, container.NewVScroll(body))
 }
