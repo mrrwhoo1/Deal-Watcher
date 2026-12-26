@@ -50,6 +50,7 @@ type AppUI struct {
 	store   *store.Store
 	runner  *watcher.Runner
 	dark    bool
+	accent  string
 
 	deals                        []store.DealRow
 	events                       []event
@@ -77,7 +78,8 @@ func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 
 	ui := &AppUI{
 		fyneApp: a, win: w, cfg: cfg, cfgPath: cfgPath, store: st,
-		dark: a.Preferences().BoolWithFallback("dark_mode", true),
+		dark:   a.Preferences().BoolWithFallback("dark_mode", true),
+		accent: a.Preferences().StringWithFallback("accent", "Violet"),
 	}
 	ui.applyTheme()
 	ui.online = text("● Checking...", cMuted, 13, false)
@@ -126,7 +128,8 @@ func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 }
 
 func (ui *AppUI) applyTheme() {
-	setPalette(ui.dark)
+	setPalette(ui.dark, ui.accent)
+	ui.fyneApp.Preferences().SetString("accent", ui.accent)
 	ui.fyneApp.Settings().SetTheme(appTheme{Theme: theme.DefaultTheme(), dark: ui.dark})
 	ui.fyneApp.Preferences().SetBool("dark_mode", ui.dark)
 	if ui.online != nil {
@@ -284,7 +287,7 @@ func (ui *AppUI) dashboard() fyne.CanvasObject {
 	ui.stateIcon = widget.NewIcon(theme.MediaStopIcon())
 	ui.activity, ui.login = container.NewVBox(), container.NewHBox()
 
-	logo := container.NewStack(rect(cAccent, 16), pad(icon(svg("logo", cText, pTag), 44), 12, 12))
+	logo := container.NewStack(rect(cAccent, 16), pad(icon(svg("logo", white, pTag), 44), 12, 12))
 	head := container.NewBorder(nil, nil, logo, container.NewCenter(container.NewStack(rect(cCard, 16), pad(ui.header, 18, 12))),
 		pad(container.NewVBox(text("Phone Deal Watcher", cText, 30, true), text("Find the best deals. Never miss a great offer.", cMuted, 15, false)), 18, 0))
 
@@ -483,8 +486,16 @@ func (ui *AppUI) settingsPage() fyne.CanvasObject {
 			c.Watcher.IntervalMinutes, c.Watcher.Headless, c.Alerts.Desktop = n, headless.Checked, desk.Checked
 		})
 	})
+	colors := widget.NewSelect(accentNames, nil)
+	colors.SetSelected(ui.accent)
+	colors.OnChanged = func(name string) {
+		ui.accent = name
+		ui.applyTheme()
+		ui.build()
+	}
 	return page("Settings", "Restart the watcher to apply changes.", container.NewVScroll(container.NewVBox(
-		widget.NewForm(widget.NewFormItem("Scan interval (minutes)", every)), headless, desk, dark, save, widget.NewSeparator(),
+		widget.NewForm(widget.NewFormItem("Scan interval (minutes)", every)), headless, desk, save, widget.NewSeparator(),
+		text("Appearance", cText, 16, true), widget.NewForm(widget.NewFormItem("Color theme", colors)), dark, widget.NewSeparator(),
 		widget.NewButton("Facebook login", ui.facebookLogin),
 		widget.NewButtonWithIcon("Reset scanned deals", theme.DeleteIcon(), ui.resetScanned),
 		widget.NewButton("Open config", ui.openConfig),

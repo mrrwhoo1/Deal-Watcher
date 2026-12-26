@@ -58,25 +58,26 @@ Useful `watcher` settings: `interval_minutes`, `max_age_days`, `skip_if_age_unkn
 
 ## Build from source
 
-Requires Go 1.24+ and cgo.
+Requires Go 1.24+ and cgo. One command from the repo root:
 
-Linux:
 ```bash
-sudo apt-get install gcc pkg-config libgl1-mesa-dev xorg-dev libxkbcommon-dev
-go build -ldflags="-s -w" -o dist-go/DealWatcher-linux ./cmd/dealwatcher
+./build.sh
 ```
 
-Windows (cross-compile from Linux):
+Install the Fyne build dependencies first (Debian/Ubuntu):
 ```bash
-sudo apt-get install gcc-mingw-w64-x86-64
-CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
-  go build -ldflags="-s -w -H=windowsgui" -o dist-go/DealWatcher-windows.exe ./cmd/dealwatcher
+sudo apt-get install gcc pkg-config libgl1-mesa-dev xorg-dev libxkbcommon-dev libxxf86vm-dev
 ```
 
-Optional compression to get under 20 MB (UPX 4.2.4):
+Optional extras before running `./build.sh`:
+- Windows cross-compile: `sudo apt-get install gcc-mingw-w64-x86-64`
+- Under-20 MB compressed executables: UPX 4.2.4 (`upx` on PATH), e.g.
+  `curl -L -s https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-amd64_linux.tar.xz | tar -xJ`
+  then `sudo cp upx-4.2.4-amd64_linux/upx /usr/local/bin/`
+
+To install the rebuilt Linux executable for launching from your file manager:
 ```bash
-upx --best -o dist-go/DealWatcher-linux.upx dist-go/DealWatcher-linux
-upx --best -o dist-go/DealWatcher-windows.upx.exe dist-go/DealWatcher-windows.exe
+cp dist-go/DealWatcher-linux.upx ~/.local/bin/dealwatcher && chmod +x ~/.local/bin/dealwatcher
 ```
 
 GitHub Actions (`.github/workflows/build.yml`) builds and compresses both executables on new `v*` tags or manual dispatch.
