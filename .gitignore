@@ -7,3 +7,6 @@ deals.db
 watcher.log
 .watcher.lock
 .fb_profile/
+
+# Handoff archives
+*.zip
