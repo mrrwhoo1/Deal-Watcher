@@ -18,7 +18,7 @@ func TestConcurrentReadWrite(t *testing.T) {
 	defer st.Close()
 
 	var wg sync.WaitGroup
-	errs := make(chan error, 100)
+	errs := make(chan error, 150)
 	for i := 0; i < 50; i++ {
 		wg.Add(2)
 		go func(n int) {
