@@ -36,6 +36,13 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Serialize queries within the process so GUI reads never collide with
+	// watcher writes, and wait briefly if another process holds the DB lock.
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	s := &Store{db: db}
 	if err := s.init(); err != nil {
 		db.Close()

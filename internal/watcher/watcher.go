@@ -94,7 +94,11 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 }
 
 func (r *Runner) runLoop() {
-	r.logf("Watcher started. interval=%dm jitter=%ds maxAge=%v", r.cfg.Watcher.IntervalMinutes, r.cfg.Watcher.JitterSeconds, r.cfg.Watcher.MaxAgeDays)
+	maxAge := "any"
+	if r.cfg.Watcher.MaxAgeDays != nil {
+		maxAge = fmt.Sprintf("%gd", *r.cfg.Watcher.MaxAgeDays)
+	}
+	r.logf("Watcher started. interval=%dm jitter=%ds maxAge=%s", r.cfg.Watcher.IntervalMinutes, r.cfg.Watcher.JitterSeconds, maxAge)
 	for {
 		r.status("Checking Marketplace...")
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
