@@ -16,16 +16,39 @@ import (
 func rgb(h uint32) color.NRGBA { return color.NRGBA{uint8(h >> 16), uint8(h >> 8), uint8(h), 255} }
 
 var (
-	cBg, cBar, cCard   = rgb(0x0f111c), rgb(0x161928), rgb(0x191c2d)
-	cBtn, cLine, cText = rgb(0x222639), rgb(0x2a2e44), rgb(0xf4f5fb)
-	cMuted, cAccent    = rgb(0x969bba), rgb(0x3b2a9c)
-	cViolet, cGreen    = rgb(0x8b6cf6), rgb(0x52d08a)
-	cBlue, cAmber      = rgb(0x4d8df6), rgb(0xf6a94d)
+	cBg, cBar, cCard   color.NRGBA
+	cBtn, cLine, cText color.NRGBA
+	cMuted, cAccent    color.NRGBA
+	cViolet, cGreen    color.NRGBA
+	cBlue, cAmber      color.NRGBA
 )
 
-type darkTheme struct{ fyne.Theme }
+func setPalette(dark bool) {
+	if dark {
+		cBg, cBar, cCard = rgb(0x0f111c), rgb(0x161928), rgb(0x191c2d)
+		cBtn, cLine, cText = rgb(0x222639), rgb(0x2a2e44), rgb(0xf4f5fb)
+		cMuted, cAccent = rgb(0x969bba), rgb(0x3b2a9c)
+		cViolet, cGreen = rgb(0x8b6cf6), rgb(0x52d08a)
+		cBlue, cAmber = rgb(0x4d8df6), rgb(0xf6a94d)
+		return
+	}
+	cBg, cBar, cCard = rgb(0xf3f5fb), rgb(0xe6eaf5), rgb(0xffffff)
+	cBtn, cLine, cText = rgb(0xe3e8f4), rgb(0xd2d9ea), rgb(0x171b2c)
+	cMuted, cAccent = rgb(0x5c647d), rgb(0x6a4ae0)
+	cViolet, cGreen = rgb(0x6a4ae0), rgb(0x1e9c5a)
+	cBlue, cAmber = rgb(0x2a6ed6), rgb(0xc47610)
+}
 
-func (t darkTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
+type appTheme struct {
+	fyne.Theme
+	dark bool
+}
+
+func (t appTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
+	variant := theme.VariantLight
+	if t.dark {
+		variant = theme.VariantDark
+	}
 	switch n {
 	case theme.ColorNameBackground:
 		return cBg
@@ -38,7 +61,7 @@ func (t darkTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color
 	case theme.ColorNameSeparator, theme.ColorNameInputBorder:
 		return cLine
 	}
-	return t.Theme.Color(n, theme.VariantDark)
+	return t.Theme.Color(n, variant)
 }
 
 func svg(name string, c color.NRGBA, body string) fyne.Resource {
@@ -50,6 +73,7 @@ const (
 	pTag   = `<path d="M3 3h8.5L21 12.5 12.5 21 3 11.500z"/><circle cx="7.500" cy="7.500" r="1.700" fill="#191c2d"/>`
 	pBell  = `<path d="M12 2a6 6 0 0 0-6 6v6l-2 3v1h16v-1l-2-3V8a6 6 0 0 0-6-6zM9.500 19.500a2.500 2.500 0 0 0 5 0z"/>`
 	pClock = `<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.500a7.500 7.500 0 1 1 0 15 7.500 7.500 0 0 1 0-15zM11 7h2v4.500l3 2-1 1.600-4-2.600z"/>`
+	pLink  = `<path d="M14 3h7v7h-2V6.4l-9.3 9.3-1.4-1.4L17.6 5H14z"/><path d="M5 5h5v2H7v10h10v-3h2v5H5z"/>`
 )
 
 func text(s string, c color.Color, size float32, bold bool) *canvas.Text {

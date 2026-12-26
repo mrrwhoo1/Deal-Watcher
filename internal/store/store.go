@@ -191,4 +191,10 @@ func (s *Store) Count() (int, error) {
 	return n, err
 }
 
+// Clear removes all previously scanned listings so the next scan treats them as new.
+func (s *Store) Clear() error {
+	_, err := s.db.Exec(`DELETE FROM listings`)
+	return err
+}
+
 func (s *Store) String() string { return fmt.Sprintf("store(%p)", s.db) }

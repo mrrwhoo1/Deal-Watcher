@@ -29,15 +29,17 @@ import (
 	"dealwatcher/internal/watcher"
 )
 
+const appVersion = "2.0.0"
+
 func do(fn func()) {
 	// Fyne v2.6+ provides fyne.Do. Use it.
 	fyne.Do(fn)
 }
 
 type event struct {
-	title, detail string
-	at            time.Time
-	dot           color.NRGBA
+	title, detail, link string
+	at                  time.Time
+	dot                 color.NRGBA
 }
 
 type AppUI struct {
@@ -47,12 +49,14 @@ type AppUI struct {
 	cfgPath string
 	store   *store.Store
 	runner  *watcher.Runner
+	dark    bool
 
 	deals                        []store.DealRow
 	events                       []event
 	alerts, found                int
 	lastScan, nextScan           time.Time
 	scanning, loggingIn, halting bool
+	current                      int
 
 	total, newAlerts, last, state, stateSub, next, header *canvas.Text
 	stateIcon                                             *widget.Icon
@@ -60,6 +64,7 @@ type AppUI struct {
 	dealList                                              *widget.List
 	logBox                                                *widget.Entry
 	login                                                 *fyne.Container
+	online                                                *canvas.Text
 	startBtn, stopBtn, scanBtn                            *tile
 	pages                                                 []fyne.CanvasObject
 	nav                                                   []*tile
@@ -67,14 +72,17 @@ type AppUI struct {
 
 func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 	a := app.NewWithID("com.mrrwhoo.dealwatcher")
-	a.Settings().SetTheme(darkTheme{theme.DefaultTheme()})
 	w := a.NewWindow("Phone Deal Watcher")
 	w.Resize(fyne.NewSize(1180, 790))
 
-	ui := &AppUI{fyneApp: a, win: w, cfg: cfg, cfgPath: cfgPath, store: st}
+	ui := &AppUI{
+		fyneApp: a, win: w, cfg: cfg, cfgPath: cfgPath, store: st,
+		dark: a.Preferences().BoolWithFallback("dark_mode", true),
+	}
+	ui.applyTheme()
+	ui.online = text("● Checking...", cMuted, 13, false)
 	ui.runner = watcher.New(cfg, st, ui.callbacks())
 	ui.build()
-	ui.refreshDeals()
 	ui.appendLog("Ready. Config: " + cfgPath)
 
 	w.SetCloseIntercept(func() {
@@ -92,12 +100,44 @@ func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 		}, w)
 	})
 
+	go func() { // connectivity indicator
+		for {
+			conn, err := net.DialTimeout("tcp", "www.facebook.com:443", 5*time.Second)
+			if err == nil {
+				conn.Close()
+			}
+			do(func() {
+				if err == nil {
+					setText(ui.online, "● Online", cGreen)
+				} else {
+					setText(ui.online, "● Offline", cAmber)
+				}
+			})
+			time.Sleep(30 * time.Second)
+		}
+	}()
+
 	go func() { // relative times and connectivity
 		for range time.Tick(15 * time.Second) {
 			do(ui.sync)
 		}
 	}()
 	w.ShowAndRun()
+}
+
+func (ui *AppUI) applyTheme() {
+	setPalette(ui.dark)
+	ui.fyneApp.Settings().SetTheme(appTheme{Theme: theme.DefaultTheme(), dark: ui.dark})
+	ui.fyneApp.Preferences().SetBool("dark_mode", ui.dark)
+	if ui.online != nil {
+		col := cAmber
+		if strings.Contains(ui.online.Text, "Online") {
+			col = cGreen
+		} else if strings.Contains(ui.online.Text, "Checking") {
+			col = cMuted
+		}
+		setText(ui.online, ui.online.Text, col)
+	}
 }
 
 func (ui *AppUI) callbacks() watcher.Callbacks {
@@ -108,7 +148,7 @@ func (ui *AppUI) callbacks() watcher.Callbacks {
 		OnError: func(s string) {
 			do(func() {
 				ui.appendLog("ERROR: " + s)
-				ui.addEvent("Scan Failed", s, cAmber)
+				ui.addEvent("Scan Failed", s, cAmber, "")
 			})
 		},
 	}
@@ -131,13 +171,13 @@ func (ui *AppUI) onStatus(s string) {
 
 func (ui *AppUI) scanDone() {
 	ui.scanning, ui.lastScan = false, time.Now()
-	ui.addEvent("Scan Completed", fmt.Sprintf("Found %d new deals.", ui.found), cGreen)
+	ui.addEvent("Scan Completed", fmt.Sprintf("Found %d new deals.", ui.found), cGreen, "")
 }
 
 func (ui *AppUI) onDeal(d filter.Listing) {
 	ui.found++
 	ui.alerts++
-	ui.addEvent("Deal Alert", d.Title+" – "+d.PriceText, cBlue)
+	ui.addEvent("Deal Alert", d.Title+" – "+d.PriceText, cBlue, d.URL)
 	ui.refreshDeals()
 }
 
@@ -154,8 +194,8 @@ func ago(t time.Time) string {
 	return fmt.Sprintf("%dh ago", int(d.Hours()))
 }
 
-func (ui *AppUI) addEvent(title, detail string, dot color.NRGBA) {
-	ui.events = append([]event{{title, detail, time.Now(), dot}}, ui.events...)
+func (ui *AppUI) addEvent(title, detail string, dot color.NRGBA, link string) {
+	ui.events = append([]event{{title, detail, link, time.Now(), dot}}, ui.events...)
 	if len(ui.events) > 3 {
 		ui.events = ui.events[:3]
 	}
@@ -210,8 +250,17 @@ func (ui *AppUI) sync() {
 
 	ui.activity.RemoveAll()
 	for _, e := range ui.events {
-		d := widget.NewLabel(e.detail)
-		d.Truncation = fyne.TextTruncateEllipsis
+		var d fyne.CanvasObject
+		if u, err := url.Parse(e.link); err == nil && e.link != "" {
+			hl := widget.NewHyperlink(e.detail, u)
+			hl.Truncation = fyne.TextTruncateEllipsis
+			hl.OnTapped = func() { _ = ui.fyneApp.OpenURL(u) }
+			d = hl
+		} else {
+			lbl := widget.NewLabel(e.detail)
+			lbl.Truncation = fyne.TextTruncateEllipsis
+			d = lbl
+		}
 		ui.activity.Add(container.NewBorder(nil, widget.NewSeparator(), container.NewCenter(container.NewGridWrap(fyne.NewSize(10, 10), canvas.NewCircle(e.dot))), text(ago(e.at), cMuted, 12, false),
 			container.NewVBox(pad(text(e.title, cText, 14, true), 8, 0), d)))
 	}
@@ -267,45 +316,99 @@ func (ui *AppUI) dashboard() fyne.CanvasObject {
 	return container.NewBorder(container.NewVBox(head, pad(stats, 0, 12)), pad(actions, 0, 12), nil, nil, container.NewGridWithColumns(2, status, recent))
 }
 
+func (ui *AppUI) openListing(raw string) {
+	if u, err := url.Parse(raw); err == nil && raw != "" {
+		_ = ui.fyneApp.OpenURL(u)
+	}
+}
+
 func (ui *AppUI) dealsPage() fyne.CanvasObject {
 	ui.dealList = widget.NewList(
 		func() int { return len(ui.deals) },
 		func() fyne.CanvasObject {
 			t := widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 			t.Truncation = fyne.TextTruncateEllipsis
-			return container.NewVBox(t, widget.NewLabel(""))
+			meta, posted := widget.NewLabel(""), widget.NewLabel("")
+			meta.Truncation, posted.Truncation = fyne.TextTruncateEllipsis, fyne.TextTruncateEllipsis
+			open := widget.NewButtonWithIcon("", theme.NewThemedResource(svg("link", cText, pLink)), nil)
+			open.Importance = widget.LowImportance
+			return container.NewHBox(container.NewVBox(t, meta, posted), layout.NewSpacer(), open)
 		},
 		func(id widget.ListItemID, o fyne.CanvasObject) {
-			d, box := ui.deals[id], o.(*fyne.Container)
+			d, row := ui.deals[id], o.(*fyne.Container)
+			info := row.Objects[0].(*fyne.Container)
 			title := d.Title
 			if d.IsHot {
 				title = "HOT  " + title
 			}
-			box.Objects[0].(*widget.Label).SetText(title)
-			box.Objects[1].(*widget.Label).SetText(strings.Join([]string{d.PriceText, d.Location, d.AgeText, "seen " + shortTime(d.FirstSeen)}, "  |  "))
+			info.Objects[0].(*widget.Label).SetText(title)
+			info.Objects[1].(*widget.Label).SetText(strings.Join([]string{d.PriceText, d.Location}, "  |  "))
+			postedAge := d.AgeText
+			if strings.TrimSpace(postedAge) == "" {
+				postedAge = "unknown"
+			}
+			info.Objects[2].(*widget.Label).SetText("Posted: " + postedAge + "   •   Seen: " + shortTime(d.FirstSeen))
+			open := row.Objects[2].(*widget.Button)
+			open.OnTapped = func() {
+				if id < len(ui.deals) {
+					ui.openListing(ui.deals[id].URL)
+				}
+			}
 		})
 	ui.dealList.OnSelected = func(id widget.ListItemID) {
-		if u, err := url.Parse(ui.deals[id].URL); err == nil {
-			_ = ui.fyneApp.OpenURL(u)
+		if id < len(ui.deals) {
+			ui.openListing(ui.deals[id].URL)
 		}
 		ui.dealList.Unselect(id)
 	}
-	return page("Deals", "Click a deal to open it.", ui.dealList)
+	return page("Deals", "Click a deal or the link icon to open it on Facebook.", ui.dealList)
 }
 
 func page(title, sub string, body fyne.CanvasObject) fyne.CanvasObject {
 	return container.NewBorder(container.NewVBox(text(title, cText, 26, true), text(sub, cMuted, 14, false)), nil, nil, nil, card(body))
 }
 
+func floatPtr(v float64) *float64 { return &v }
+
+var ageOptions = []struct {
+	label string
+	days  *float64
+}{
+	{"Today (1 day)", floatPtr(1)},
+	{"3 days", floatPtr(3)},
+	{"7 days", floatPtr(7)},
+	{"14 days", floatPtr(14)},
+	{"30 days", floatPtr(30)},
+	{"Any age", nil},
+}
+
 func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 	min, max := widget.NewEntry(), widget.NewEntry()
 	inc, exc := widget.NewMultiLineEntry(), widget.NewMultiLineEntry()
-	inc.SetMinRowsVisible(8)
-	exc.SetMinRowsVisible(8)
+	inc.SetMinRowsVisible(6)
+	exc.SetMinRowsVisible(6)
 	min.SetText(strconv.Itoa(ui.cfg.Price.Min))
 	max.SetText(strconv.Itoa(ui.cfg.Price.Max))
 	inc.SetText(strings.Join(ui.cfg.IncludeKeywords, "\n"))
 	exc.SetText(strings.Join(ui.cfg.ExcludeKeywords, "\n"))
+
+	labels := make([]string, len(ageOptions))
+	for i, o := range ageOptions {
+		labels[i] = o.label
+	}
+	age := widget.NewSelect(labels, func(string) {})
+	age.SetSelected("Any age")
+	if ui.cfg.Watcher.MaxAgeDays != nil {
+		for _, o := range ageOptions {
+			if o.days != nil && *o.days == *ui.cfg.Watcher.MaxAgeDays {
+				age.SetSelected(o.label)
+				break
+			}
+		}
+	}
+	unknown := widget.NewCheck("Include listings with no posted date", nil)
+	unknown.SetChecked(!ui.cfg.Watcher.SkipIfAgeUnknown)
+
 	lines := func(s string) (out []string) {
 		for _, l := range strings.Split(s, "\n") {
 			if l = strings.TrimSpace(l); l != "" {
@@ -321,12 +424,22 @@ func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 			dialog.ShowInformation("Preferences", "Enter whole numbers, with min not above max.", ui.win)
 			return
 		}
+		var maxDays *float64
+		for _, o := range ageOptions {
+			if o.label == age.Selected {
+				maxDays = o.days
+				break
+			}
+		}
 		ui.save(func(c *config.Config) {
 			c.Price.Min, c.Price.Max = lo, hi
 			c.IncludeKeywords, c.ExcludeKeywords = lines(inc.Text), lines(exc.Text)
+			c.Watcher.MaxAgeDays = maxDays
+			c.Watcher.SkipIfAgeUnknown = !unknown.Checked
 		})
 	})
 	form := widget.NewForm(widget.NewFormItem("Min price (ZMW)", min), widget.NewFormItem("Max price (ZMW)", max),
+		widget.NewFormItem("Max listing age", age), widget.NewFormItem("", unknown),
 		widget.NewFormItem("Include keywords", inc), widget.NewFormItem("Exclude keywords", exc))
 	return page("Preferences", "One keyword per line. Applies from the next start or scan.", container.NewVScroll(container.NewVBox(form, save)))
 }
@@ -353,6 +466,12 @@ func (ui *AppUI) settingsPage() fyne.CanvasObject {
 	headless, desk := widget.NewCheck("Run browser hidden", nil), widget.NewCheck("Desktop notifications", nil)
 	headless.SetChecked(ui.cfg.Watcher.Headless)
 	desk.SetChecked(ui.cfg.Alerts.Desktop)
+	dark := widget.NewCheck("Dark mode", func(on bool) {
+		ui.dark = on
+		ui.applyTheme()
+		ui.build()
+	})
+	dark.SetChecked(ui.dark)
 	save := widget.NewButton("Save settings", func() {
 		n, err := strconv.Atoi(strings.TrimSpace(every.Text))
 		if err != nil || n < 1 {
@@ -363,14 +482,44 @@ func (ui *AppUI) settingsPage() fyne.CanvasObject {
 			c.Watcher.IntervalMinutes, c.Watcher.Headless, c.Alerts.Desktop = n, headless.Checked, desk.Checked
 		})
 	})
-	return page("Settings", "Restart the watcher to apply changes.", container.NewVBox(
-		widget.NewForm(widget.NewFormItem("Scan interval (minutes)", every)), headless, desk, save, widget.NewSeparator(),
+	return page("Settings", "Restart the watcher to apply changes.", container.NewVScroll(container.NewVBox(
+		widget.NewForm(widget.NewFormItem("Scan interval (minutes)", every)), headless, desk, dark, save, widget.NewSeparator(),
 		widget.NewButton("Facebook login", ui.facebookLogin),
+		widget.NewButtonWithIcon("Reset scanned deals", theme.DeleteIcon(), ui.resetScanned),
 		widget.NewButton("Open config", ui.openConfig),
-		widget.NewButton("Open data folder", ui.openDataFolder)))
+		widget.NewButton("Open data folder", ui.openDataFolder))))
+}
+
+func (ui *AppUI) resetScanned() {
+	if ui.runner.Running() || ui.scanning || ui.loggingIn {
+		dialog.ShowInformation("Reset Scanned Deals", "Stop the watcher before resetting scanned deals.", ui.win)
+		return
+	}
+	dialog.ShowConfirm("Reset Scanned Deals",
+		"Delete all previously scanned listings? They will be treated as new on the next scan and alerted again.",
+		func(ok bool) {
+			if !ok {
+				return
+			}
+			if err := ui.store.Clear(); err != nil {
+				dialog.ShowError(err, ui.win)
+				return
+			}
+			ui.deals = nil
+			ui.events = nil
+			ui.alerts, ui.found = 0, 0
+			ui.lastScan, ui.nextScan = time.Time{}, time.Time{}
+			if ui.dealList != nil {
+				ui.dealList.Refresh()
+			}
+			ui.sync()
+			ui.refreshDeals()
+			ui.appendLog("Reset: cleared all scanned deals")
+		}, ui.win)
 }
 
 func (ui *AppUI) show(i int) {
+	ui.current = i
 	for n, p := range ui.pages {
 		if n == i {
 			p.Show()
@@ -382,14 +531,44 @@ func (ui *AppUI) show(i int) {
 	}
 }
 
+func (ui *AppUI) aboutPage() fyne.CanvasObject {
+	repo, _ := url.Parse("https://github.com/mrrwhoo1/Deal-Watcher")
+	profile, _ := url.Parse("https://github.com/mrrwhoo1")
+	star := widget.NewButtonWithIcon("★  Rate on GitHub", theme.NewThemedResource(svg("star", cText, `<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>`)), func() {
+		_ = ui.fyneApp.OpenURL(repo)
+	})
+	star.Importance = widget.HighImportance
+	dev := widget.NewButton("Developer's GitHub", func() { _ = ui.fyneApp.OpenURL(profile) })
+	body := container.NewVBox(
+		text("Phone Deal Watcher", cText, 30, true),
+		text("Version "+appVersion, cMuted, 14, false),
+		widget.NewSeparator(),
+		text("Developer", cMuted, 12, false),
+		text("mrrwhoo", cText, 18, true),
+		widget.NewSeparator(),
+		text("Watches Facebook Marketplace for phone deals in Lusaka, Zambia.", cMuted, 14, false),
+		text("Enjoying Phone Deal Watcher? A star on GitHub is the best way to rate it and support the project.", cMuted, 14, false),
+		pad(star, 0, 6),
+		dev,
+	)
+	return page("About", "Phone Deal Watcher "+appVersion, container.NewVScroll(card(container.NewVBox(pad(body, 0, 8)))))
+}
+
 func (ui *AppUI) build() {
+	logText := ""
+	if ui.logBox != nil {
+		logText = ui.logBox.Text
+	}
 	ui.logBox = widget.NewMultiLineEntry()
 	ui.logBox.Wrapping = fyne.TextWrapWord
+	ui.logBox.SetText(logText)
+	ui.pages = nil
+	ui.nav = nil
 	ui.pages = []fyne.CanvasObject{
 		ui.dashboard(), ui.preferencesPage(), ui.dealsPage(),
 		page("Logs", "Watcher output.", ui.logBox),
 		ui.settingsPage(),
-		page("About", "Phone Deal Watcher v1.0.0", widget.NewLabel("Watches Facebook Marketplace for phone deals in Lusaka.")),
+		ui.aboutPage(),
 	}
 	side := container.NewVBox()
 	names := []string{"Dashboard", "Preferences", "Deals", "Logs", "Settings", "About"}
@@ -399,27 +578,11 @@ func (ui *AppUI) build() {
 		ui.nav = append(ui.nav, t)
 		side.Add(t)
 	}
-	online := text("● Checking...", cMuted, 13, false)
-	go func() {
-		for {
-			conn, err := net.DialTimeout("tcp", "www.facebook.com:443", 5*time.Second)
-			if err == nil {
-				conn.Close()
-			}
-			do(func() {
-				if err == nil {
-					setText(online, "● Online", cGreen)
-				} else {
-					setText(online, "● Offline", cAmber)
-				}
-			})
-			time.Sleep(30 * time.Second)
-		}
-	}()
-	left := container.NewBorder(nil, container.NewVBox(widget.NewSeparator(), online, text("v1.0.0", cMuted, 12, false)), nil, nil, side)
-	ui.show(0)
+	left := container.NewBorder(nil, container.NewVBox(widget.NewSeparator(), ui.online, text("v"+appVersion, cMuted, 12, false)), nil, nil, side)
+	ui.show(ui.current)
 	ui.win.SetContent(container.NewBorder(nil, nil, pad(container.NewGridWrap(fyne.NewSize(170, 700), left), 8, 12), nil, pad(container.NewStack(ui.pages...), 20, 20)))
 	ui.sync()
+	ui.refreshDeals()
 }
 
 func (ui *AppUI) appendLog(s string) {
@@ -479,7 +642,7 @@ func (ui *AppUI) checkNow() {
 			if err != nil {
 				ui.scanning = false
 				ui.appendLog("Manual check failed: " + err.Error())
-				ui.addEvent("Scan Failed", err.Error(), cAmber)
+				ui.addEvent("Scan Failed", err.Error(), cAmber, "")
 			} else {
 				ui.scanDone()
 			}

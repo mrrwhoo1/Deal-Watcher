@@ -31,10 +31,11 @@ The app uses your installed Chrome/Chromium/Edge/Brave via CDP. If no system bro
 
 Native Fyne app with a dark theme and four pages:
 
-- **Dashboard** — status, deal/alert counters, activity feed, Start/Stop/Check now/Login
-- **Deals** — recent matched deals with price, reason, and clickable Marketplace links
-- **Preferences** — price range, include/exclude keywords
-- **Settings** — scan interval, headless browser, desktop notifications, login, config/data folder shortcuts
+- **Dashboard** — status, deal/alert counters, activity feed (deal alerts clickable), Start/Stop/Check now/Login
+- **Deals** — recent matched deals with price, posted age, open-link icon and clickable Marketplace rows
+- **Preferences** — price range, max listing age (today / 3 / 7 / 14 / 30 days / any), include listings with no posted date, include/exclude keywords
+- **Settings** — scan interval, headless browser, desktop notifications, dark/light mode, Facebook login, reset scanned deals, config/data folder shortcuts
+- **About** — version, developer, and GitHub links
 
 ## CLI flags
 
