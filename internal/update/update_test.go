@@ -104,6 +104,25 @@ func TestCheckIgnoresUnsafeReleases(t *testing.T) {
 	}
 }
 
+func TestCheckRejectsRedirect(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `{"tag_name":"v99.0.0"}`)
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer srv.Close()
+	orig := apiURL
+	apiURL = srv.URL
+	defer func() { apiURL = orig }()
+
+	info, err := Check("1.0.0", "", true)
+	if err == nil || info != nil {
+		t.Fatalf("followed redirect: info=%+v err=%v", info, err)
+	}
+}
+
 func TestCheckRejectsOversizedResponse(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, strings.Repeat("x", maxResponseBytes+100))

@@ -75,7 +75,13 @@ func Check(currentVersion, cachePath string, force bool) (*Info, error) {
 }
 
 func fetch(currentVersion string) (*Info, error) {
-	client := &http.Client{Timeout: requestTimeout}
+	// Never follow redirects, so only api.github.com itself can supply metadata.
+	client := &http.Client{
+		Timeout: requestTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, err
