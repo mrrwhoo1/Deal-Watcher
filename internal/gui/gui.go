@@ -656,20 +656,28 @@ func (ui *AppUI) showUpdateDialog(info *update.Info) {
 	label := widget.NewLabel(notes)
 	label.Wrapping = fyne.TextWrapWord
 	notesBox := container.NewVScroll(label)
-	notesBox.SetMinSize(fyne.NewSize(430, 180))
-	content := container.NewVBox(
-		text("Version "+info.Version+" is available (you have "+appVersion+").", cText, 14, true),
+	notesBox.SetMinSize(fyne.NewSize(430, 170))
+
+	bg := rect(cCard, 16)
+	bg.StrokeColor, bg.StrokeWidth = cLine, 1
+	later := widget.NewButton("Later", nil)
+	download := widget.NewButtonWithIcon("Download", theme.DownloadIcon(), nil)
+	download.Importance = widget.HighImportance
+	body := container.NewStack(bg, pad(container.NewVBox(
+		heading(theme.ViewRefreshIcon(), "Update available: "+info.Version, layout.NewSpacer()),
+		pad(text("Version "+info.Version+" is available (you have "+appVersion+").", cMuted, 14, false), 0, 6),
 		notesBox,
-	)
-	dialog.NewCustomConfirm("Update available: "+info.Version, "Download", "Later",
-		content, func(ok bool) {
-			if !ok {
-				return
-			}
-			if u, err := url.Parse(info.URL); err == nil {
-				_ = ui.fyneApp.OpenURL(u)
-			}
-		}, ui.win).Show()
+		pad(container.NewHBox(layout.NewSpacer(), later, download), 14, 0),
+	), 22, 18))
+
+	m := ui.showRoundedModal(body)
+	later.OnTapped = func() { ui.closeRoundedModal(m) }
+	download.OnTapped = func() {
+		if u, err := url.Parse(info.URL); err == nil {
+			_ = ui.fyneApp.OpenURL(u)
+		}
+		ui.closeRoundedModal(m)
+	}
 }
 
 func (ui *AppUI) aboutPage() fyne.CanvasObject {
