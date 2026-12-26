@@ -23,12 +23,25 @@ var (
 	cBlue, cAmber      color.NRGBA
 )
 
-// Each accent has a deep fill (white text sits on it) and a bright shade for dark mode.
-var accentNames = []string{"Violet", "Red", "Green", "Orange", "Pink", "Cyan"}
+// Palettes follow MultiDL: background, panel, row and border lean to the accent color.
+type palette struct{ bg, panel, row, border, text, muted, accent uint32 }
 
-var accents = map[string]struct{ fill, bright uint32 }{
-	"Violet": {0x5b3fd6, 0xa48bff}, "Red": {0xb91c1c, 0xff8a8a}, "Green": {0x146c3c, 0x5fd99a},
-	"Orange": {0xa84300, 0xffa45c}, "Pink": {0xb01e6e, 0xff85c2}, "Cyan": {0x0e6e80, 0x4dd8ec},
+// fill is the deeper accent, so white button text stays readable in both modes.
+type accentTheme struct {
+	fill        uint32
+	dark, light palette
+}
+
+var accentNames = []string{"Indigo", "Orange", "Green", "Red", "Teal", "Pink", "Cyan"}
+
+var accents = map[string]accentTheme{
+	"Indigo": {0x5560f0, palette{0x111421, 0x202438, 0x2b3050, 0x555b72, 0xffffff, 0xb8bdcf, 0x7c83ff}, palette{0xf4f5fa, 0xe6e9f5, 0xffffff, 0x9aa0b8, 0x1b1e2e, 0x5a6075, 0x5560f0}},
+	"Orange": {0xb84e06, palette{0x1a1310, 0x2b201a, 0x3a2c23, 0x70594b, 0xffffff, 0xd2c1b6, 0xe5651a}, palette{0xfbf5f0, 0xf1e4da, 0xffffff, 0xb59a88, 0x2a1d14, 0x6b5546, 0xb84e06}},
+	"Green":  {0x1c7c45, palette{0x0f1a13, 0x1b2b21, 0x253a2c, 0x4f6b58, 0xffffff, 0xb8cfbf, 0x2ea862}, palette{0xf3f8f4, 0xddebe1, 0xffffff, 0x93ad9b, 0x14231a, 0x4c6455, 0x1c7c45}},
+	"Red":    {0xcc2f3f, palette{0x1a1011, 0x2d1a1c, 0x3c2427, 0x755559, 0xffffff, 0xd4bdc0, 0xea5565}, palette{0xfbf3f3, 0xf3dedf, 0xffffff, 0xb89396, 0x2a1618, 0x6b4d50, 0xcc2f3f}},
+	"Teal":   {0x117a70, palette{0x0f1a1c, 0x1a2c2f, 0x243a3e, 0x4e6e73, 0xffffff, 0xb5cdd0, 0x1fa195}, palette{0xf2f8f8, 0xd9ebea, 0xffffff, 0x8fb0b3, 0x132527, 0x4a6568, 0x117a70}},
+	"Pink":   {0xb01e6e, palette{0x1a1016, 0x2d1a26, 0x3c2433, 0x75556a, 0xffffff, 0xd4bdcb, 0xf062ab}, palette{0xfbf3f7, 0xf3dee9, 0xffffff, 0xb893a8, 0x2a1620, 0x6b4d5d, 0xb01e6e}},
+	"Cyan":   {0x0e6e80, palette{0x0e181d, 0x172a33, 0x203945, 0x4a6b7a, 0xffffff, 0xb3ccd8, 0x22b8d6}, palette{0xf1f8fa, 0xd8ebf1, 0xffffff, 0x8aadba, 0x11242b, 0x48636d, 0x0e6e80}},
 }
 
 const colorOnAccent fyne.ThemeColorName = "onAccent"
@@ -38,20 +51,17 @@ var white = rgb(0xffffff)
 func setPalette(dark bool, accent string) {
 	a, ok := accents[accent]
 	if !ok {
-		a = accents["Violet"]
+		a = accents["Indigo"]
 	}
-	cAccent = rgb(a.fill)
-	if dark {
-		cBg, cBar, cCard = rgb(0x0f111c), rgb(0x161928), rgb(0x191c2d)
-		cBtn, cLine, cText = rgb(0x262a3f), rgb(0x323750), rgb(0xf4f5fb)
-		cMuted, cViolet = rgb(0xa6abc8), rgb(a.bright)
-		cGreen, cBlue, cAmber = rgb(0x52d08a), rgb(0x6aa6ff), rgb(0xf6b04d)
-		return
-	}
-	cBg, cBar, cCard = rgb(0xf2f4f9), rgb(0xe9ecf4), white
-	cBtn, cLine, cText = rgb(0xe6eaf4), rgb(0xc9d0e2), rgb(0x141828)
-	cMuted, cViolet = rgb(0x4a5169), cAccent
+	p := a.light
 	cGreen, cBlue, cAmber = rgb(0x11703f), rgb(0x1d5bbf), rgb(0x8a5200)
+	if dark {
+		p = a.dark
+		cGreen, cBlue, cAmber = rgb(0x52d08a), rgb(0x6aa6ff), rgb(0xf6b04d)
+	}
+	cBg, cBar, cCard = rgb(p.bg), rgb(p.bg), rgb(p.panel)
+	cBtn, cLine, cText = rgb(p.row), rgb(p.border), rgb(p.text)
+	cMuted, cViolet, cAccent = rgb(p.muted), rgb(p.accent), rgb(a.fill)
 }
 
 type appTheme struct {
@@ -70,7 +80,7 @@ func (t appTheme) Color(n fyne.ThemeColorName, _ fyne.ThemeVariant) color.Color 
 	case theme.ColorNameButton, theme.ColorNameOverlayBackground, theme.ColorNameMenuBackground:
 		return cBtn
 	case theme.ColorNameInputBackground:
-		return cCard
+		return cBtn
 	case theme.ColorNamePrimary, theme.ColorNameHyperlink:
 		return cViolet
 	case theme.ColorNameForegroundOnPrimary:
@@ -218,3 +228,31 @@ func (t *tile) MouseIn(*desktop.MouseEvent) {
 }
 func (t *tile) MouseMoved(*desktop.MouseEvent) {}
 func (t *tile) MouseOut()                      { t.setEnabled(!t.off) }
+
+// swatch is a color circle with its name, as in MultiDL's settings.
+type swatch struct {
+	widget.BaseWidget
+	name     string
+	selected bool
+	tapped   func()
+}
+
+func newSwatch(name string, selected bool, tapped func()) *swatch {
+	s := &swatch{name: name, selected: selected, tapped: tapped}
+	s.ExtendBaseWidget(s)
+	return s
+}
+
+func (s *swatch) Tapped(*fyne.PointEvent) { s.tapped() }
+
+func (s *swatch) CreateRenderer() fyne.WidgetRenderer {
+	dot := canvas.NewCircle(rgb(accents[s.name].fill))
+	dot.StrokeColor, dot.StrokeWidth = cLine, 1
+	mark, label := "", cMuted
+	if s.selected {
+		dot.StrokeColor, dot.StrokeWidth, mark, label = cText, 3, "✓", cText
+	}
+	tick := text(mark, white, 18, true)
+	circle := container.NewGridWrap(fyne.NewSize(44, 44), container.NewStack(dot, container.NewCenter(tick)))
+	return widget.NewSimpleRenderer(container.NewVBox(container.NewCenter(circle), container.NewCenter(text(s.name, label, 12, false))))
+}
