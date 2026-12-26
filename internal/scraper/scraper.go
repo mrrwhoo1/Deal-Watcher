@@ -2,7 +2,9 @@ package scraper
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,6 +18,13 @@ type rawCard struct {
 	Text string `json:"text"`
 	Alt  string `json:"alt"`
 }
+
+type scrapeResult struct {
+	Cards []rawCard        `json:"cards"`
+	Times map[string]int64 `json:"times"`
+}
+
+var itemIDRe = regexp.MustCompile(`/marketplace/item/(\d+)`)
 
 func CollectListings(ctx context.Context, searchURL string, maxItems int) ([]filter.RawListing, error) {
 	if maxItems <= 0 {
@@ -38,7 +47,7 @@ func CollectListings(ctx context.Context, searchURL string, maxItems int) ([]fil
 		)
 		stepCancel()
 	}
-	var cards []rawCard
+	var res scrapeResult
 	evalCtx, evalCancel := context.WithTimeout(ctx, 20*time.Second)
 	defer evalCancel()
 	if err := chromedp.Run(evalCtx,
@@ -64,21 +73,40 @@ func CollectListings(ctx context.Context, searchURL string, maxItems int) ([]fil
 					out.push({url: full, text: text, alt: alt});
 					if (out.length >= 300) break;
 				}
-				return out;
+				// Search result cards do not render the posted date, but Facebook's
+				// embedded Relay data carries creation_time (unix seconds) per listing.
+				const times = {};
+				const scripts = [...document.querySelectorAll('script')].map(s => s.textContent || '').join('\n');
+				for (const c of out) {
+					const m = c.url.match(/\/marketplace\/item\/(\d+)/);
+					if (!m) continue;
+					const pos = scripts.indexOf('"id":"' + m[1] + '"');
+					if (pos < 0) continue;
+					const tm = scripts.slice(pos, pos + 2000).match(/"creation_time":(\d{9,12})/);
+					if (tm) times[m[1]] = Number(tm[1]);
+				}
+				return {cards: out, times: times};
 			})()
-		`, &cards),
+		`, &res),
 	); err != nil {
 		return nil, err
 	}
 
+	now := time.Now()
 	seen := map[string]bool{}
 	results := []filter.RawListing{}
-	for _, c := range cards {
+	for _, c := range res.Cards {
 		if c.URL == "" || seen[c.URL] {
 			continue
 		}
 		seen[c.URL] = true
-		item := parseCard(c)
+		ageText := ""
+		if m := itemIDRe.FindStringSubmatch(c.URL); m != nil {
+			if ts := res.Times[m[1]]; ts > 0 {
+				ageText = formatAge(now, ts)
+			}
+		}
+		item := parseCard(c, ageText)
 		if item.Title == "" {
 			continue
 		}
@@ -91,7 +119,34 @@ func CollectListings(ctx context.Context, searchURL string, maxItems int) ([]fil
 	return results, nil
 }
 
-func parseCard(c rawCard) filter.RawListing {
+func formatAge(now time.Time, unix int64) string {
+	if unix <= 0 || unix > now.Unix() {
+		return "just now"
+	}
+	d := now.Unix() - unix
+	unit := func(n int64, singular, plural string) string {
+		if n == 1 {
+			return "1 " + singular + " ago"
+		}
+		return fmt.Sprintf("%d %s ago", n, plural)
+	}
+	switch {
+	case d < 60:
+		return "just now"
+	case d < 3600:
+		return unit(d/60, "minute", "minutes")
+	case d < 86400:
+		return unit(d/3600, "hour", "hours")
+	case d < 7*86400:
+		return unit(d/86400, "day", "days")
+	case d < 30*86400:
+		return unit(d/(7*86400), "week", "weeks")
+	default:
+		return unit(d/(30*86400), "month", "months")
+	}
+}
+
+func parseCard(c rawCard, ageText string) filter.RawListing {
 	lines := []string{}
 	for _, ln := range strings.Split(c.Text, "\n") {
 		ln = strings.TrimSpace(ln)
@@ -128,12 +183,13 @@ func parseCard(c rawCard) filter.RawListing {
 			break
 		}
 	}
-	ageText := ""
-	for _, ln := range lines {
-		low := strings.ToLower(ln)
-		if strings.Contains(low, "ago") || strings.Contains(low, "just now") || strings.Contains(low, "minute") || strings.Contains(low, "hour") || strings.Contains(low, "day") || strings.Contains(low, "week") || strings.Contains(low, "month") {
-			ageText = ln
-			break
+	if ageText == "" {
+		for _, ln := range lines {
+			low := strings.ToLower(ln)
+			if strings.Contains(low, "ago") || strings.Contains(low, "just now") || strings.Contains(low, "minute") || strings.Contains(low, "hour") || strings.Contains(low, "day") || strings.Contains(low, "week") || strings.Contains(low, "month") {
+				ageText = ln
+				break
+			}
 		}
 	}
 	if title == "" {
