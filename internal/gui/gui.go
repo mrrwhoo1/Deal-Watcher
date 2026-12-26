@@ -7,7 +7,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +31,7 @@ import (
 	"dealwatcher/internal/watcher"
 )
 
-const appVersion = "2.0.0"
+const appVersion = "1.0.0"
 
 func do(fn func()) {
 	// Fyne v2.6+ provides fyne.Do. Use it.
@@ -50,6 +52,7 @@ type AppUI struct {
 	store   *store.Store
 	runner  *watcher.Runner
 	dark    bool
+	mode    string
 	accent  string
 
 	deals                        []store.DealRow
@@ -62,6 +65,7 @@ type AppUI struct {
 	total, newAlerts, last, state, stateSub, next, header *canvas.Text
 	stateIcon                                             *widget.Icon
 	activity                                              *fyne.Container
+	empty                                                 fyne.CanvasObject
 	dealList                                              *widget.List
 	logBox                                                *widget.Entry
 	login                                                 *fyne.Container
@@ -73,18 +77,24 @@ type AppUI struct {
 
 func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 	a := app.NewWithID("com.mrrwhoo.dealwatcher")
-	w := a.NewWindow("Phone Deal Watcher")
+	w := a.NewWindow("Deal Watcher")
 	w.Resize(fyne.NewSize(1180, 790))
 
 	ui := &AppUI{
 		fyneApp: a, win: w, cfg: cfg, cfgPath: cfgPath, store: st,
-		dark:   a.Preferences().BoolWithFallback("dark_mode", true),
-		accent: a.Preferences().StringWithFallback("accent", "Violet"),
+		mode:   a.Preferences().StringWithFallback("theme_mode", savedMode(a)),
+		accent: a.Preferences().StringWithFallback("accent", "Indigo"),
 	}
 	ui.applyTheme()
 	ui.online = text("● Checking...", cMuted, 13, false)
 	ui.runner = watcher.New(cfg, st, ui.callbacks())
 	ui.build()
+	a.Settings().AddListener(func(fyne.Settings) { // follow the system theme live
+		if ui.mode == "System" && ui.dark != (a.Settings().ThemeVariant() == theme.VariantDark) {
+			ui.applyTheme()
+			ui.build()
+		}
+	})
 	ui.appendLog("Ready. Config: " + cfgPath)
 
 	w.SetCloseIntercept(func() {
@@ -127,11 +137,23 @@ func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 	w.ShowAndRun()
 }
 
+// savedMode carries over the old dark mode checkbox.
+func savedMode(a fyne.App) string {
+	if a.Preferences().BoolWithFallback("dark_mode", true) != a.Preferences().BoolWithFallback("dark_mode", false) {
+		return "System" // never set
+	}
+	if a.Preferences().Bool("dark_mode") {
+		return "Dark"
+	}
+	return "Light"
+}
+
 func (ui *AppUI) applyTheme() {
+	ui.dark = ui.mode == "Dark" || (ui.mode == "System" && ui.fyneApp.Settings().ThemeVariant() == theme.VariantDark)
 	setPalette(ui.dark, ui.accent)
 	ui.fyneApp.Preferences().SetString("accent", ui.accent)
 	ui.fyneApp.Settings().SetTheme(appTheme{Theme: theme.DefaultTheme(), dark: ui.dark})
-	ui.fyneApp.Preferences().SetBool("dark_mode", ui.dark)
+	ui.fyneApp.Preferences().SetString("theme_mode", ui.mode)
 	if ui.online != nil {
 		col := cAmber
 		if strings.Contains(ui.online.Text, "Online") {
@@ -233,7 +255,7 @@ func (ui *AppUI) sync() {
 	setText(ui.next, next, cText)
 	head := "Not monitoring Facebook Marketplace"
 	if running {
-		head = "Monitoring Facebook Marketplace (Lusaka)"
+		head = "Monitoring Facebook Marketplace (" + ui.city() + ")"
 	}
 	setText(ui.header, head, cText)
 	ui.startBtn.setEnabled(!running && !ui.scanning && !ui.loggingIn)
@@ -264,20 +286,21 @@ func (ui *AppUI) sync() {
 			lbl.Truncation = fyne.TextTruncateEllipsis
 			d = lbl
 		}
-		ui.activity.Add(container.NewBorder(nil, widget.NewSeparator(), container.NewCenter(container.NewGridWrap(fyne.NewSize(10, 10), canvas.NewCircle(e.dot))), text(ago(e.at), cMuted, 12, false),
-			container.NewVBox(pad(text(e.title, cText, 14, true), 8, 0), d)))
+		row := container.NewBorder(nil, nil, container.NewCenter(container.NewGridWrap(fyne.NewSize(10, 10), canvas.NewCircle(e.dot))), text(ago(e.at), cMuted, 12, false),
+			container.NewVBox(pad(text(e.title, cText, 14, true), 8, 0), d))
+		ui.activity.Add(pad(container.NewStack(rect(cBtn, 10), pad(row, 12, 4)), 0, 2))
 	}
 	if len(ui.events) == 0 {
 		ui.activity.Add(text("No activity yet.", cMuted, 13, false))
 	}
 }
 
-func stat(res fyne.Resource, value *canvas.Text, label string) fyne.CanvasObject {
-	return card(container.NewHBox(icon(res, 44), pad(container.NewVBox(value, text(label, cMuted, 14, false)), 16, 0)))
+func stat(res fyne.Resource, c color.NRGBA, value *canvas.Text, label string) fyne.CanvasObject {
+	return card(container.NewHBox(badge(res, c, 28, 12), pad(container.NewVBox(value, text(label, cMuted, 14, false)), 16, 0)))
 }
 
 func heading(res fyne.Resource, s string, right fyne.CanvasObject) fyne.CanvasObject {
-	return container.NewHBox(icon(res, 22), text(s, cText, 18, true), layout.NewSpacer(), right)
+	return container.NewHBox(badge(res, cViolet, 18, 7), text(s, cText, 18, true), layout.NewSpacer(), right)
 }
 
 func (ui *AppUI) dashboard() fyne.CanvasObject {
@@ -287,14 +310,18 @@ func (ui *AppUI) dashboard() fyne.CanvasObject {
 	ui.stateIcon = widget.NewIcon(theme.MediaStopIcon())
 	ui.activity, ui.login = container.NewVBox(), container.NewHBox()
 
-	logo := container.NewStack(rect(cAccent, 16), pad(icon(svg("logo", white, pTag), 44), 12, 12))
-	head := container.NewBorder(nil, nil, logo, container.NewCenter(container.NewStack(rect(cCard, 16), pad(ui.header, 18, 12))),
-		pad(container.NewVBox(text("Phone Deal Watcher", cText, 30, true), text("Find the best deals. Never miss a great offer.", cMuted, 15, false)), 18, 0))
+	restart := newTile(theme.ViewRefreshIcon(), "Restart", cBtn, true, ui.restart)
+	restart.bg.CornerRadius = 20
 
-	stats := container.NewGridWithColumns(3,
-		stat(svg("t", cViolet, pTag), ui.total, "Total Deals"),
-		stat(svg("b", cGreen, pBell), ui.newAlerts, "New Alerts"),
-		stat(svg("c", cBlue, pClock), ui.last, "Last Scan"))
+	logo := container.NewStack(rect(cAccent, 16), pad(icon(svg("logo", white, pTag), 44), 12, 12))
+	head := container.NewBorder(nil, nil, logo, container.NewVBox(container.NewHBox(layout.NewSpacer(), restart),
+		container.NewStack(rect(cCard, 16), pad(ui.header, 18, 8))),
+		pad(container.NewVBox(text("Deal Watcher", cText, 30, true), text("Find the best deals. Never miss a great offer.", cMuted, 15, false)), 18, 0))
+
+	stats := container.New(gapRow(18),
+		stat(svg("t", cViolet, pTag), cViolet, ui.total, "Total Deals"),
+		stat(svg("b", cGreen, pBell), cGreen, ui.newAlerts, "New Alerts"),
+		stat(svg("c", cBlue, pClock), cBlue, ui.last, "Last Scan"))
 
 	status := card(container.NewVBox(
 		heading(theme.ComputerIcon(), "Watcher Status", layout.NewSpacer()),
@@ -316,7 +343,7 @@ func (ui *AppUI) dashboard() fyne.CanvasObject {
 	actions := card(container.NewBorder(nil, nil, container.NewHBox(icon(svg("bolt", cAmber, `<path d="M13 2 4 14h6l-1 8 9-12h-6z"/>`), 24), text("Quick Actions", cText, 18, true), text("    ", cText, 14, false)), nil,
 		container.NewGridWithColumns(4, ui.startBtn, ui.stopBtn, ui.scanBtn, test)))
 
-	return container.NewBorder(container.NewVBox(head, pad(stats, 0, 12)), pad(actions, 0, 12), nil, nil, container.NewGridWithColumns(2, status, recent))
+	return container.NewBorder(container.NewVBox(head, pad(stats, 0, 14)), pad(actions, 0, 14), nil, nil, container.New(gapRow(18), status, recent))
 }
 
 func (ui *AppUI) openListing(raw string) {
@@ -333,9 +360,10 @@ func (ui *AppUI) dealsPage() fyne.CanvasObject {
 			t.Truncation = fyne.TextTruncateEllipsis
 			meta, posted := widget.NewLabel(""), widget.NewLabel("")
 			meta.Truncation, posted.Truncation = fyne.TextTruncateEllipsis, fyne.TextTruncateEllipsis
-			open := widget.NewButtonWithIcon("", theme.NewThemedResource(svg("link", cText, pLink)), nil)
-			open.Importance = widget.LowImportance
-			return container.NewHBox(container.NewVBox(t, meta, posted), layout.NewSpacer(), open)
+			meta.Importance = widget.HighImportance // price line follows the color theme
+			meta.TextStyle.Bold = true
+			msg := widget.NewButtonWithIcon("Message", theme.MailSendIcon(), nil)
+			return container.NewBorder(nil, nil, nil, pad(container.NewCenter(msg), 20, 0), container.NewVBox(t, meta, posted))
 		},
 		func(id widget.ListItemID, o fyne.CanvasObject) {
 			d, row := ui.deals[id], o.(*fyne.Container)
@@ -351,8 +379,8 @@ func (ui *AppUI) dealsPage() fyne.CanvasObject {
 				postedAge = "unknown"
 			}
 			info.Objects[2].(*widget.Label).SetText("Posted: " + postedAge + "   •   Seen: " + shortTime(d.FirstSeen))
-			open := row.Objects[2].(*widget.Button)
-			open.OnTapped = func() {
+			buttons := row.Objects[1].(*fyne.Container).Objects[0].(*fyne.Container)
+			buttons.Objects[0].(*widget.Button).OnTapped = func() {
 				if id < len(ui.deals) {
 					ui.openListing(ui.deals[id].URL)
 				}
@@ -364,7 +392,11 @@ func (ui *AppUI) dealsPage() fyne.CanvasObject {
 		}
 		ui.dealList.Unselect(id)
 	}
-	return page("Deals", "Click a deal or the link icon to open it on Facebook.", ui.dealList)
+	ui.empty = container.NewCenter(container.NewVBox(icon(theme.SearchIcon(), 56),
+		container.NewCenter(text("No deals yet", cText, 20, true)),
+		container.NewCenter(text("Press Scan Now on the Dashboard to look for some.", cMuted, 14, false))))
+	ui.showEmpty()
+	return page("Deals", "Click a deal or Message to open it on Facebook.", container.NewStack(ui.dealList, ui.empty))
 }
 
 func page(title, sub string, body fyne.CanvasObject) fyne.CanvasObject {
@@ -390,6 +422,9 @@ func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 	inc, exc := widget.NewMultiLineEntry(), widget.NewMultiLineEntry()
 	inc.SetMinRowsVisible(6)
 	exc.SetMinRowsVisible(6)
+	// The boxes grow with their text, so only the page scrolls.
+	inc.Scroll, exc.Scroll = container.ScrollNone, container.ScrollNone
+	inc.Wrapping, exc.Wrapping = fyne.TextWrapOff, fyne.TextWrapOff
 	min.SetText(strconv.Itoa(ui.cfg.Price.Min))
 	max.SetText(strconv.Itoa(ui.cfg.Price.Max))
 	inc.SetText(strings.Join(ui.cfg.IncludeKeywords, "\n"))
@@ -420,11 +455,34 @@ func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 		}
 		return
 	}
+	e := ui.cfg.Alerts.Email
+	blankIf := func(v, placeholder string) string {
+		if v == placeholder {
+			return ""
+		}
+		return v
+	}
+	mailOn := widget.NewCheck("Email me new deals", nil)
+	mailOn.SetChecked(e.Enabled)
+	addr, pass, to := widget.NewEntry(), widget.NewPasswordEntry(), widget.NewEntry()
+	addr.SetPlaceHolder("you@gmail.com")
+	addr.SetText(blankIf(e.SMTPUser, "yourgmail@gmail.com"))
+	pass.SetText(blankIf(e.SMTPPassword, "YOUR_GMAIL_APP_PASSWORD"))
+	to.SetPlaceHolder("Leave empty to send to yourself")
+	to.SetText(blankIf(e.ToAddr, "yourgmail@gmail.com"))
+	help := widget.NewHyperlink("How do I get the password?", nil)
+	help.OnTapped = ui.passwordHelp
+
 	save := widget.NewButton("Save preferences", func() {
 		lo, e1 := strconv.Atoi(strings.TrimSpace(min.Text))
 		hi, e2 := strconv.Atoi(strings.TrimSpace(max.Text))
 		if e1 != nil || e2 != nil || lo < 0 || hi < lo {
 			dialog.ShowInformation("Preferences", "Enter whole numbers, with min not above max.", ui.win)
+			return
+		}
+		user, secret := strings.TrimSpace(addr.Text), strings.ReplaceAll(pass.Text, " ", "")
+		if mailOn.Checked && (!strings.Contains(user, "@") || secret == "") {
+			dialog.ShowInformation("Email", "Enter your Gmail address and app password.", ui.win)
 			return
 		}
 		var maxDays *float64
@@ -437,14 +495,32 @@ func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 		ui.save(func(c *config.Config) {
 			c.Price.Min, c.Price.Max = lo, hi
 			c.IncludeKeywords, c.ExcludeKeywords = lines(inc.Text), lines(exc.Text)
+			m := &c.Alerts.Email
+			m.Enabled = mailOn.Checked
+			if mailOn.Checked {
+				if strings.HasSuffix(strings.ToLower(user), "@gmail.com") || m.SMTPHost == "" {
+					m.SMTPHost, m.SMTPPort = "smtp.gmail.com", 587
+				}
+				m.SMTPUser, m.SMTPPassword, m.FromAddr = user, secret, user
+				m.ToAddr = strings.TrimSpace(to.Text)
+			}
 			c.Watcher.MaxAgeDays = maxDays
 			c.Watcher.SkipIfAgeUnknown = !unknown.Checked
 		})
 	})
-	form := widget.NewForm(widget.NewFormItem("Min price (ZMW)", min), widget.NewFormItem("Max price (ZMW)", max),
-		widget.NewFormItem("Max listing age", age), widget.NewFormItem("", unknown),
-		widget.NewFormItem("Include keywords", inc), widget.NewFormItem("Exclude keywords", exc))
-	return page("Preferences", "One keyword per line. Applies from the next start or scan.", container.NewVScroll(container.NewVBox(form, save)))
+	field := func(name string, o fyne.CanvasObject) fyne.CanvasObject {
+		return pad(container.NewVBox(text(name, cText, 14, true), o), 4, 10)
+	}
+	save.Importance = widget.HighImportance
+	fields := container.NewVBox(
+		container.NewGridWithColumns(2, field("Min price (ZMW)", min), field("Max price (ZMW)", max)),
+		field("Max listing age", age), pad(unknown, 0, 6),
+		field("Include keywords", inc), widget.NewSeparator(), field("Exclude keywords", exc),
+		pad(text("Email updates", cText, 18, true), 4, 10), mailOn,
+		field("Gmail address", addr), field("App password", pass), help, field("Send to", to))
+	bottom := pad(container.NewCenter(container.NewGridWrap(fyne.NewSize(240, 40), save)), 0, 8)
+	return page("Preferences", "One keyword per line. Applies from the next start or scan.",
+		container.NewBorder(nil, bottom, nil, nil, container.NewVScroll(pad(fields, 14, 0))))
 }
 
 // save edits a fresh copy from disk so runtime path changes are not written back.
@@ -469,13 +545,6 @@ func (ui *AppUI) settingsPage() fyne.CanvasObject {
 	headless, desk := widget.NewCheck("Run browser hidden", nil), widget.NewCheck("Desktop notifications", nil)
 	headless.SetChecked(ui.cfg.Watcher.Headless)
 	desk.SetChecked(ui.cfg.Alerts.Desktop)
-	dark := widget.NewCheck("Dark mode", nil)
-	dark.SetChecked(ui.dark)
-	dark.OnChanged = func(on bool) {
-		ui.dark = on
-		ui.applyTheme()
-		ui.build()
-	}
 	save := widget.NewButton("Save settings", func() {
 		n, err := strconv.Atoi(strings.TrimSpace(every.Text))
 		if err != nil || n < 1 {
@@ -486,17 +555,21 @@ func (ui *AppUI) settingsPage() fyne.CanvasObject {
 			c.Watcher.IntervalMinutes, c.Watcher.Headless, c.Alerts.Desktop = n, headless.Checked, desk.Checked
 		})
 	})
-	colors := widget.NewSelect(accentNames, nil)
-	colors.SetSelected(ui.accent)
-	colors.OnChanged = func(name string) {
-		ui.accent = name
-		ui.applyTheme()
-		ui.build()
+	modes, colors := container.NewHBox(), container.NewHBox()
+	for _, m := range []string{"System", "Light", "Dark"} {
+		btn := widget.NewButton(m, func() { ui.mode = m; ui.applyTheme(); ui.build() })
+		if m == ui.mode {
+			btn.Importance = widget.HighImportance
+		}
+		modes.Add(btn)
+	}
+	for _, n := range accentNames {
+		colors.Add(newSwatch(n, n == ui.accent, func() { ui.accent = n; ui.applyTheme(); ui.build() }))
 	}
 	return page("Settings", "Restart the watcher to apply changes.", container.NewVScroll(container.NewVBox(
+		text("Appearance", cText, 16, true), text("Theme", cText, 14, true), modes, text("Color theme", cText, 14, true), colors, widget.NewSeparator(),
 		widget.NewForm(widget.NewFormItem("Scan interval (minutes)", every)), headless, desk, save, widget.NewSeparator(),
-		text("Appearance", cText, 16, true), widget.NewForm(widget.NewFormItem("Color theme", colors)), dark, widget.NewSeparator(),
-		widget.NewButton("Facebook login", ui.facebookLogin),
+		ui.locationBox(), widget.NewButton("Facebook login", ui.facebookLogin),
 		widget.NewButtonWithIcon("Reset scanned deals", theme.DeleteIcon(), ui.resetScanned),
 		widget.NewButton("Open config", ui.openConfig),
 		widget.NewButton("Open data folder", ui.openDataFolder))))
@@ -523,6 +596,7 @@ func (ui *AppUI) resetScanned() {
 			ui.lastScan, ui.nextScan = time.Time{}, time.Time{}
 			if ui.dealList != nil {
 				ui.dealList.Refresh()
+				ui.showEmpty()
 			}
 			ui.sync()
 			ui.refreshDeals()
@@ -546,24 +620,23 @@ func (ui *AppUI) show(i int) {
 func (ui *AppUI) aboutPage() fyne.CanvasObject {
 	repo, _ := url.Parse("https://github.com/mrrwhoo1/Deal-Watcher")
 	profile, _ := url.Parse("https://github.com/mrrwhoo1")
-	star := widget.NewButtonWithIcon("★  Rate on GitHub", theme.NewThemedResource(svg("star", cText, `<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>`)), func() {
+	star := widget.NewButtonWithIcon("Rate on GitHub", theme.NewThemedResource(svg("star", cText, `<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>`)), func() {
 		_ = ui.fyneApp.OpenURL(repo)
 	})
 	star.Importance = widget.HighImportance
 	dev := widget.NewButton("Developer's GitHub", func() { _ = ui.fyneApp.OpenURL(profile) })
 	body := container.NewVBox(
-		text("Phone Deal Watcher", cText, 30, true),
 		text("Version "+appVersion, cMuted, 14, false),
 		widget.NewSeparator(),
 		text("Developer", cMuted, 12, false),
 		text("mrrwhoo", cText, 18, true),
 		widget.NewSeparator(),
-		text("Watches Facebook Marketplace for phone deals in Lusaka, Zambia.", cMuted, 14, false),
-		text("Enjoying Phone Deal Watcher? A star on GitHub is the best way to rate it and support the project.", cMuted, 14, false),
+		text("Watches Facebook Marketplace for deals near you.", cMuted, 14, false),
+		text("Enjoying Deal Watcher? A star on GitHub is the best way to rate it and support the project.", cMuted, 14, false),
 		pad(star, 0, 6),
 		dev,
 	)
-	return page("About", "Phone Deal Watcher "+appVersion, container.NewVScroll(card(container.NewVBox(pad(body, 0, 8)))))
+	return page("About", "Deal Watcher "+appVersion, container.NewVScroll(body))
 }
 
 func (ui *AppUI) build() {
@@ -614,6 +687,7 @@ func (ui *AppUI) refreshDeals() {
 	}
 	ui.deals = rows
 	ui.dealList.Refresh()
+	ui.showEmpty()
 	setText(ui.total, strconv.Itoa(n), cText)
 }
 
@@ -695,7 +769,7 @@ func (ui *AppUI) testAlert() {
 		Title:        "TEST: Samsung S22 (deal watcher)",
 		PriceZMW:     &p,
 		PriceText:    "ZMW 2,400",
-		Location:     "Lusaka, Zambia",
+		Location:     ui.cfg.Location.City,
 		URL:          "https://www.facebook.com/marketplace/109356825764085/",
 		SearchURL:    "https://www.facebook.com/marketplace/109356825764085/",
 		MatchedModel: "samsung s22",
@@ -761,4 +835,108 @@ func shortTime(s string) string {
 // ensure data dir exists
 func init() {
 	_ = os.MkdirAll(config.DataDir(), 0o755)
+}
+
+// badge puts an icon on a soft tint of its color.
+func badge(res fyne.Resource, c color.NRGBA, size, inset float32) fyne.CanvasObject {
+	c.A = 38
+	return container.NewCenter(container.NewStack(rect(c, inset), pad(icon(res, size), inset, inset)))
+}
+
+// gapRow lays objects out in equal columns with a fixed gap.
+type gapRow float32
+
+func (g gapRow) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	w := (size.Width - float32(g)*float32(len(objs)-1)) / float32(len(objs))
+	for i, o := range objs {
+		o.Move(fyne.NewPos(float32(i)*(w+float32(g)), 0))
+		o.Resize(fyne.NewSize(w, size.Height))
+	}
+}
+
+func (g gapRow) MinSize(objs []fyne.CanvasObject) (m fyne.Size) {
+	for _, o := range objs {
+		s := o.MinSize()
+		m.Width, m.Height = fyne.Max(m.Width, s.Width), fyne.Max(m.Height, s.Height)
+	}
+	n := float32(len(objs))
+	m.Width = m.Width*n + float32(g)*(n-1)
+	return
+}
+
+func (ui *AppUI) showEmpty() {
+	if ui.empty == nil {
+		return
+	}
+	if len(ui.deals) == 0 {
+		ui.empty.Show()
+	} else {
+		ui.empty.Hide()
+	}
+}
+
+func (ui *AppUI) city() string {
+	name, _, _ := strings.Cut(ui.cfg.Location.City, ",")
+	return name
+}
+
+func (ui *AppUI) passwordHelp() {
+	link, _ := url.Parse("https://myaccount.google.com/apppasswords")
+	steps := widget.NewLabel("1. Turn on 2-Step Verification for your Google account.\n2. Open the App passwords page with the link below.\n3. Type a name such as Deal Watcher and press Create.\n4. Copy the 16-character password into the app.\n\nThis is not your normal Gmail password.")
+	dialog.ShowCustom("Get a Google app password", "Close",
+		container.NewVBox(steps, widget.NewHyperlink("Open Google App passwords", link)), ui.win)
+}
+
+var marketplaceArea = regexp.MustCompile(`facebook\.com/marketplace/([A-Za-z0-9._-]+)`)
+
+// locationBox switches the area in every search link, using a link the user copies from Facebook.
+func (ui *AppUI) locationBox() fyne.CanvasObject {
+	city, link := widget.NewEntry(), widget.NewEntry()
+	city.SetText(ui.cfg.Location.City)
+	link.SetPlaceHolder("https://www.facebook.com/marketplace/...")
+	open, _ := url.Parse("https://www.facebook.com/marketplace/")
+	apply := widget.NewButton("Change location", func() {
+		m := marketplaceArea.FindStringSubmatch(link.Text)
+		name := strings.TrimSpace(city.Text)
+		reserved := map[string]bool{"item": true, "search": true, "category": true, "you": true}
+		if name == "" || m == nil || reserved[m[1]] {
+			dialog.ShowInformation("Location", "Enter the city, and a Marketplace link that has the area after /marketplace/.", ui.win)
+			return
+		}
+		ui.save(func(c *config.Config) {
+			c.Location.City = name
+			for i, u := range c.Location.SearchURLs {
+				c.Location.SearchURLs[i] = marketplaceArea.ReplaceAllLiteralString(u, "facebook.com/marketplace/"+m[1])
+			}
+		})
+		ui.sync()
+	})
+	return container.NewVBox(text("Location", cText, 16, true),
+		widget.NewLabel("Choose your area on Facebook Marketplace, then paste the page address here."),
+		widget.NewHyperlink("Open Facebook Marketplace", open),
+		widget.NewForm(widget.NewFormItem("City", city), widget.NewFormItem("Marketplace link", link)),
+		apply, widget.NewSeparator())
+}
+
+// restart starts a fresh copy of the app and closes this one.
+func (ui *AppUI) restart() {
+	dialog.ShowConfirm("Restart", "Restart Deal Watcher? Any scan in progress will stop.", func(ok bool) {
+		if !ok {
+			return
+		}
+		exe, err := os.Executable()
+		if err == nil {
+			cmd := exec.Command(exe, os.Args[1:]...)
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			err = cmd.Start()
+		}
+		if err != nil {
+			dialog.ShowError(err, ui.win)
+			return
+		}
+		if ui.runner.Running() && !ui.halting {
+			ui.runner.Stop()
+		}
+		ui.fyneApp.Quit()
+	}, ui.win)
 }
