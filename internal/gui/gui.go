@@ -466,12 +466,13 @@ func (ui *AppUI) settingsPage() fyne.CanvasObject {
 	headless, desk := widget.NewCheck("Run browser hidden", nil), widget.NewCheck("Desktop notifications", nil)
 	headless.SetChecked(ui.cfg.Watcher.Headless)
 	desk.SetChecked(ui.cfg.Alerts.Desktop)
-	dark := widget.NewCheck("Dark mode", func(on bool) {
+	dark := widget.NewCheck("Dark mode", nil)
+	dark.SetChecked(ui.dark)
+	dark.OnChanged = func(on bool) {
 		ui.dark = on
 		ui.applyTheme()
 		ui.build()
-	})
-	dark.SetChecked(ui.dark)
+	}
 	save := widget.NewButton("Save settings", func() {
 		n, err := strconv.Atoi(strings.TrimSpace(every.Text))
 		if err != nil || n < 1 {
