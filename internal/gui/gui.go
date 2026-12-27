@@ -317,7 +317,10 @@ func (ui *AppUI) dashboard() fyne.CanvasObject {
 	restart := newTile(theme.ViewRefreshIcon(), "Restart", cBtn, true, ui.restart)
 	restart.bg.CornerRadius = 20
 
-	logo := container.NewStack(rect(cCard, 16), pad(icon(fyne.NewStaticResource("icon.png", assets.IconPNG), 52), 6, 6))
+	logoImg := canvas.NewImageFromResource(fyne.NewStaticResource("icon.png", assets.IconPNG))
+	logoImg.FillMode = canvas.ImageFillContain
+	logoImg.SetMinSize(fyne.NewSize(64, 64))
+	logo := container.NewStack(rect(cCard, 14), logoImg)
 	head := container.NewBorder(nil, nil, logo, container.NewVBox(container.NewHBox(layout.NewSpacer(), restart),
 		container.NewStack(rect(cCard, 16), pad(ui.header, 18, 8))),
 		pad(container.NewVBox(text("Deal Watcher", cText, 30, true), text("Find the best deals. Never miss a great offer.", cMuted, 15, false)), 18, 0))
