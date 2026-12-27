@@ -31,8 +31,10 @@ jobs:
 
       - name: Build Windows executable
         run: |
+          x86_64-w64-mingw32-windres -i assets/icon.rc -o cmd/dealwatcher/icon.syso -O coff
           CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
             go build -ldflags="-s -w -H=windowsgui" -o dist-go/DealWatcher-windows.exe ./cmd/dealwatcher
+          rm -f cmd/dealwatcher/icon.syso
 
       - name: Install UPX
         run: |

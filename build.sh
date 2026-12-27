@@ -5,11 +5,15 @@ cd "$(dirname "$0")"
 mkdir -p dist-go
 rm -f dist-go/DealWatcher-linux.upx dist-go/DealWatcher-windows.upx.exe
 
+SYSO=cmd/dealwatcher/icon.syso
+trap 'rm -f "$SYSO"' EXIT
+
 echo "Building Linux..."
 CGO_ENABLED=1 go build -ldflags="-s -w" -o dist-go/DealWatcher-linux ./cmd/dealwatcher
 
 if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
   echo "Building Windows..."
+  x86_64-w64-mingw32-windres -i assets/icon.rc -o "$SYSO" -O coff
   CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
     go build -ldflags="-s -w -H=windowsgui" -o dist-go/DealWatcher-windows.exe ./cmd/dealwatcher
 else

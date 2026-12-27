@@ -23,6 +23,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"dealwatcher/assets"
 	internalapp "dealwatcher/internal/app"
 	"dealwatcher/internal/config"
 	"dealwatcher/internal/filter"
@@ -78,6 +79,7 @@ type AppUI struct {
 
 func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 	a := app.NewWithID("com.mrrwhoo.dealwatcher")
+	a.SetIcon(fyne.NewStaticResource("icon.png", assets.IconPNG))
 	w := a.NewWindow("Deal Watcher")
 	w.Resize(fyne.NewSize(1180, 790))
 
@@ -315,7 +317,7 @@ func (ui *AppUI) dashboard() fyne.CanvasObject {
 	restart := newTile(theme.ViewRefreshIcon(), "Restart", cBtn, true, ui.restart)
 	restart.bg.CornerRadius = 20
 
-	logo := container.NewStack(rect(cAccent, 16), pad(icon(svg("logo", white, pTag), 44), 12, 12))
+	logo := container.NewStack(rect(cCard, 16), pad(icon(fyne.NewStaticResource("icon.png", assets.IconPNG), 52), 6, 6))
 	head := container.NewBorder(nil, nil, logo, container.NewVBox(container.NewHBox(layout.NewSpacer(), restart),
 		container.NewStack(rect(cCard, 16), pad(ui.header, 18, 8))),
 		pad(container.NewVBox(text("Deal Watcher", cText, 30, true), text("Find the best deals. Never miss a great offer.", cMuted, 15, false)), 18, 0))

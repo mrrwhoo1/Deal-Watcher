@@ -1,0 +1,4 @@
+// Application icon embedded into the Windows .exe (Explorer/file icon).
+// The GUI window/taskbar icon is embedded separately via Go embed (assets.IconPNG).
+IDI_ICON1 ICON "icon.ico"
+
