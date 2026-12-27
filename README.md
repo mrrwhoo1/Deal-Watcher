@@ -34,7 +34,7 @@ Native Fyne app with light/dark/system themes and six pages:
 - **Dashboard** — status, deal/alert counters, activity feed (deal alerts clickable), Start/Stop/Check now/Login
 - **Deals** — recent matched deals with price, posted age, open-link icon and clickable Marketplace rows
 - **Preferences** — price range, max listing age (today / 3 / 7 / 14 / 30 days / any), include listings with no posted date, include/exclude keywords
-- **Settings** — scan interval, headless browser, desktop notifications, theme mode/color, location, Facebook login, reset scanned deals, config/data folder shortcuts
+- **Settings** — scan interval, headless browser, desktop notifications, theme mode/color, font family (Noto Sans, Modern Sans, Compact, Classic Serif, Monospace), font size (Small to Extra Large), location, Facebook login, reset scanned deals, config/data folder shortcuts
 - **About** — version, developer, GitHub links, and "Check for updates"
 
 ## Updates

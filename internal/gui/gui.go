@@ -47,15 +47,17 @@ type event struct {
 }
 
 type AppUI struct {
-	fyneApp fyne.App
-	win     fyne.Window
-	cfg     *config.Config
-	cfgPath string
-	store   *store.Store
-	runner  *watcher.Runner
-	dark    bool
-	mode    string
-	accent  string
+	fyneApp  fyne.App
+	win      fyne.Window
+	cfg      *config.Config
+	cfgPath  string
+	store    *store.Store
+	runner   *watcher.Runner
+	dark     bool
+	mode     string
+	accent   string
+	font     string
+	fontSize string
 
 	deals                        []store.DealRow
 	events                       []event
@@ -85,8 +87,10 @@ func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 
 	ui := &AppUI{
 		fyneApp: a, win: w, cfg: cfg, cfgPath: cfgPath, store: st,
-		mode:   a.Preferences().StringWithFallback("theme_mode", savedMode(a)),
-		accent: a.Preferences().StringWithFallback("accent", "Indigo"),
+		mode:     a.Preferences().StringWithFallback("theme_mode", savedMode(a)),
+		accent:   a.Preferences().StringWithFallback("accent", "Indigo"),
+		font:     a.Preferences().StringWithFallback("font_family", fontDefault),
+		fontSize: a.Preferences().StringWithFallback("font_size", "Normal"),
 	}
 	ui.applyTheme()
 	ui.online = text("● Checking...", cMuted, 13, false)
@@ -155,8 +159,11 @@ func savedMode(a fyne.App) string {
 func (ui *AppUI) applyTheme() {
 	ui.dark = ui.mode == "Dark" || (ui.mode == "System" && ui.fyneApp.Settings().ThemeVariant() == theme.VariantDark)
 	setPalette(ui.dark, ui.accent)
+	fontScale = fontSizeScale(ui.fontSize)
 	ui.fyneApp.Preferences().SetString("accent", ui.accent)
-	ui.fyneApp.Settings().SetTheme(appTheme{Theme: theme.DefaultTheme(), dark: ui.dark})
+	ui.fyneApp.Preferences().SetString("font_family", ui.font)
+	ui.fyneApp.Preferences().SetString("font_size", ui.fontSize)
+	ui.fyneApp.Settings().SetTheme(appTheme{Theme: theme.DefaultTheme(), dark: ui.dark, font: ui.font, scale: fontScale})
 	ui.fyneApp.Preferences().SetString("theme_mode", ui.mode)
 	if ui.online != nil {
 		col := cAmber
@@ -574,8 +581,19 @@ func (ui *AppUI) settingsPage() fyne.CanvasObject {
 	for _, n := range accentNames {
 		colors.Add(newSwatch(n, n == ui.accent, func() { ui.accent = n; ui.applyTheme(); ui.build() }))
 	}
+	fonts := widget.NewSelect(fontFamilies, nil)
+	fonts.SetSelected(ui.font)
+	fonts.OnChanged = func(s string) { ui.font = s; ui.applyTheme(); ui.build() }
+	sizeNames := make([]string, 0, len(fontSizes))
+	for _, s := range fontSizes {
+		sizeNames = append(sizeNames, s.Name)
+	}
+	sizes := widget.NewSelect(sizeNames, nil)
+	sizes.SetSelected(ui.fontSize)
+	sizes.OnChanged = func(s string) { ui.fontSize = s; ui.applyTheme(); ui.build() }
 	return page("Settings", "Restart the watcher to apply changes.", container.NewVScroll(container.NewVBox(
-		text("Appearance", cText, 16, true), text("Theme", cText, 14, true), modes, text("Color theme", cText, 14, true), colors, widget.NewSeparator(),
+		text("Appearance", cText, 16, true), text("Theme", cText, 14, true), modes, text("Color theme", cText, 14, true), colors,
+		text("Font", cText, 14, true), fonts, text("Font size", cText, 14, true), sizes, widget.NewSeparator(),
 		widget.NewForm(widget.NewFormItem("Scan interval (minutes)", every)), headless, desk, save, widget.NewSeparator(),
 		ui.locationBox(), widget.NewButton("Facebook login", ui.facebookLogin),
 		widget.NewButtonWithIcon("Reset scanned deals", theme.DeleteIcon(), ui.resetScanned),

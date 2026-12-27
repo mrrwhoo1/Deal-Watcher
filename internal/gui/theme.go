@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"image/color"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -11,6 +12,8 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"dealwatcher/assets"
 )
 
 func rgb(h uint32) color.NRGBA { return color.NRGBA{uint8(h >> 16), uint8(h >> 8), uint8(h), 255} }
@@ -64,9 +67,98 @@ func setPalette(dark bool, accent string) {
 	cMuted, cViolet, cAccent = rgb(p.muted), rgb(p.accent), rgb(a.fill)
 }
 
+// Font choices shown in Settings; "Noto Sans" uses Fyne's built-in font.
+const fontDefault = "Noto Sans"
+
+var fontFamilies = []string{fontDefault, "Modern Sans", "Compact", "Classic Serif", "Monospace"}
+
+var fontFamilyKeys = map[string]string{
+	"Modern Sans":   "sans",
+	"Compact":       "compact",
+	"Classic Serif": "serif",
+	"Monospace":     "mono",
+}
+
+var fontSizes = []struct {
+	Name  string
+	Scale float32
+}{
+	{"Small", 0.85},
+	{"Normal", 1.0},
+	{"Large", 1.15},
+	{"Extra Large", 1.3},
+}
+
+// fontScale is applied to custom canvas.Text sizes (widget text uses appTheme.Size).
+var fontScale float32 = 1
+
+var (
+	fontCacheMu sync.RWMutex
+	fontCache   = map[string]fyne.Resource{}
+)
+
+func fontResource(family string, bold bool) fyne.Resource {
+	key, ok := fontFamilyKeys[family]
+	if !ok {
+		return nil
+	}
+	kind := "regular"
+	if bold {
+		kind = "bold"
+	}
+	name := key + "-" + kind + ".ttf"
+	fontCacheMu.RLock()
+	r, ok := fontCache[name]
+	fontCacheMu.RUnlock()
+	if ok {
+		return r
+	}
+	b := assets.Font(key, bold)
+	if len(b) == 0 {
+		return nil
+	}
+	r = fyne.NewStaticResource(name, b)
+	fontCacheMu.Lock()
+	fontCache[name] = r
+	fontCacheMu.Unlock()
+	return r
+}
+
+func fontSizeScale(name string) float32 {
+	for _, s := range fontSizes {
+		if s.Name == name {
+			return s.Scale
+		}
+	}
+	return 1
+}
+
 type appTheme struct {
 	fyne.Theme
-	dark bool
+	dark  bool
+	font  string
+	scale float32
+}
+
+func (t appTheme) Font(s fyne.TextStyle) fyne.Resource {
+	if t.font != "" && t.font != fontDefault && !s.Symbol {
+		if s.Monospace && t.font != "Monospace" {
+			return t.Theme.Font(s)
+		}
+		if r := fontResource(t.font, s.Bold); r != nil {
+			return r
+		}
+	}
+	return t.Theme.Font(s)
+}
+
+func (t appTheme) Size(n fyne.ThemeSizeName) float32 {
+	s := t.Theme.Size(n)
+	switch n {
+	case theme.SizeNameText, theme.SizeNameCaptionText, theme.SizeNameHeadingText, theme.SizeNameSubHeadingText:
+		return s * t.scale
+	}
+	return s
 }
 
 func (t appTheme) Color(n fyne.ThemeColorName, _ fyne.ThemeVariant) color.Color {
@@ -118,7 +210,7 @@ const (
 
 func text(s string, c color.Color, size float32, bold bool) *canvas.Text {
 	t := canvas.NewText(s, c)
-	t.TextSize = size
+	t.TextSize = size * fontScale
 	t.TextStyle.Bold = bold
 	return t
 }
