@@ -399,16 +399,27 @@ func (ui *AppUI) matchesDealFilter(r store.DealRow) bool {
 	case dealFilterAll, "":
 		return true
 	default:
+		if ui.dealFilter == dealFilterToday {
+			if r.AgeDays != nil {
+				return *r.AgeDays < 1.0
+			}
+			t, err := time.Parse(time.RFC3339, r.FirstSeen)
+			if err != nil {
+				return false
+			}
+			now := time.Now()
+			y1, m1, d1 := now.Date()
+			y2, m2, d2 := t.Local().Date()
+			return y1 == y2 && m1 == m2 && d1 == d2
+		}
 		days := 0.0
 		if r.AgeDays != nil {
 			days = *r.AgeDays
 		} else if t, err := time.Parse(time.RFC3339, r.FirstSeen); err == nil {
 			days = time.Since(t).Hours() / 24
 		}
-		max := 1.0
+		max := 3.0
 		switch ui.dealFilter {
-		case dealFilter3Days:
-			max = 3
 		case dealFilterWeek:
 			max = 7
 		}
