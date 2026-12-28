@@ -304,6 +304,9 @@ func (ui *AppUI) sync() {
 			container.NewVBox(pad(text(e.title, cText, 14, true), 8, 0), d))
 		ui.activity.Add(pad(container.NewStack(rect(cBtn, 10), pad(row, 12, 4)), 0, 2))
 	}
+	if ui.dealList != nil {
+		ui.dealList.Refresh() // keep "Posted: X ago" current as time passes
+	}
 	if len(ui.events) == 0 {
 		ui.activity.Add(text("No activity yet.", cMuted, 13, false))
 	}
@@ -324,8 +327,8 @@ func (ui *AppUI) dashboard() fyne.CanvasObject {
 	ui.stateIcon = widget.NewIcon(theme.MediaStopIcon())
 	ui.activity, ui.login = container.NewVBox(), container.NewHBox()
 
-	restart := newTile(theme.ViewRefreshIcon(), "Restart", cBtn, true, ui.restart)
-	restart.bg.CornerRadius = 20
+	restart := newTileSized(theme.ViewRefreshIcon(), "Restart", cBtn, true, 16, 13, 10, 7, ui.restart)
+	restart.bg.CornerRadius = 14
 
 	logoImg := canvas.NewImageFromResource(fyne.NewStaticResource("icon.png", assets.IconPNG))
 	logoImg.FillMode = canvas.ImageFillContain
@@ -380,7 +383,74 @@ const (
 
 var dealFilters = []string{dealFilterRecent, dealFilterToday, dealFilter3Days, dealFilterWeek, dealFilterAll}
 
+func currentAgeDays(r store.DealRow, now time.Time) (*float64, bool) {
+	base, ok := 0.0, false
+	if r.AgeDays != nil {
+		base, ok = *r.AgeDays, true
+	} else if d := filter.ParseAgeDays(r.AgeText); d != nil {
+		base, ok = *d, true
+	}
+	if !ok {
+		return nil, false
+	}
+	if t, err := time.Parse(time.RFC3339, r.FirstSeen); err == nil && now.After(t) {
+		base += now.Sub(t).Hours() / 24
+	}
+	return &base, true
+}
+
+func formatPostedAge(days float64) string {
+	if days < 0 {
+		days = 0
+	}
+	mins := int(days*24*60 + 0.5)
+	switch {
+	case mins < 1:
+		return "just now"
+	case mins < 60:
+		if mins == 1 {
+			return "1 minute ago"
+		}
+		return fmt.Sprintf("%d minutes ago", mins)
+	case mins < 24*60:
+		h := mins / 60
+		if h == 1 {
+			return "1 hour ago"
+		}
+		return fmt.Sprintf("%d hours ago", h)
+	case mins < 7*24*60:
+		d := mins / (24 * 60)
+		if d == 1 {
+			return "1 day ago"
+		}
+		return fmt.Sprintf("%d days ago", d)
+	case mins < 30*24*60:
+		w := mins / (7 * 24 * 60)
+		if w == 1 {
+			return "1 week ago"
+		}
+		return fmt.Sprintf("%d weeks ago", w)
+	default:
+		mo := mins / (30 * 24 * 60)
+		if mo == 1 {
+			return "1 month ago"
+		}
+		return fmt.Sprintf("%d months ago", mo)
+	}
+}
+
+func displayPostedAge(r store.DealRow, now time.Time) string {
+	if d, ok := currentAgeDays(r, now); ok {
+		return formatPostedAge(*d)
+	}
+	if strings.TrimSpace(r.AgeText) != "" {
+		return r.AgeText
+	}
+	return "unknown"
+}
+
 func (ui *AppUI) matchesDealFilter(r store.DealRow) bool {
+	now := time.Now()
 	switch ui.dealFilter {
 	case dealFilterRecent:
 		t, err := time.Parse(time.RFC3339, r.FirstSeen)
@@ -393,37 +463,37 @@ func (ui *AppUI) matchesDealFilter(r store.DealRow) bool {
 			if interval <= 0 {
 				interval = 7
 			}
-			cutoff = time.Now().Add(-time.Duration(interval) * time.Minute)
+			cutoff = now.Add(-time.Duration(interval) * time.Minute)
 		}
 		return !t.Before(cutoff.Add(-2 * time.Second))
 	case dealFilterAll, "":
 		return true
 	default:
+		daysPtr, ok := currentAgeDays(r, now)
 		if ui.dealFilter == dealFilterToday {
-			if r.AgeDays != nil {
-				return *r.AgeDays < 1.0
+			if ok {
+				return *daysPtr < 1.0
 			}
 			t, err := time.Parse(time.RFC3339, r.FirstSeen)
 			if err != nil {
 				return false
 			}
-			now := time.Now()
 			y1, m1, d1 := now.Date()
 			y2, m2, d2 := t.Local().Date()
 			return y1 == y2 && m1 == m2 && d1 == d2
 		}
 		days := 0.0
-		if r.AgeDays != nil {
-			days = *r.AgeDays
+		if ok {
+			days = *daysPtr
 		} else if t, err := time.Parse(time.RFC3339, r.FirstSeen); err == nil {
-			days = time.Since(t).Hours() / 24
+			days = now.Sub(t).Hours() / 24
 		}
 		max := 3.0
 		switch ui.dealFilter {
 		case dealFilterWeek:
 			max = 7
 		}
-		return days <= max
+		return days <= max+1.0/1440 // 1-minute slack for second-precision timestamps
 	}
 }
 
@@ -450,11 +520,7 @@ func (ui *AppUI) dealsPage() fyne.CanvasObject {
 			}
 			info.Objects[0].(*widget.Label).SetText(title)
 			info.Objects[1].(*widget.Label).SetText(strings.Join([]string{d.PriceText, d.Location}, "  |  "))
-			postedAge := d.AgeText
-			if strings.TrimSpace(postedAge) == "" {
-				postedAge = "unknown"
-			}
-			info.Objects[2].(*widget.Label).SetText("Posted: " + postedAge + "   •   Seen: " + shortTime(d.FirstSeen))
+			info.Objects[2].(*widget.Label).SetText("Posted: " + displayPostedAge(d, time.Now()) + "   •   Seen: " + shortTime(d.FirstSeen))
 			info.Objects[3].(*widget.Label).SetText(strings.Join(strings.Fields(d.Description), " "))
 			buttons := row.Objects[1].(*fyne.Container).Objects[0].(*fyne.Container)
 			buttons.Objects[0].(*widget.Button).OnTapped = func() {
@@ -933,7 +999,8 @@ func (ui *AppUI) build() {
 		ui.nav = append(ui.nav, t)
 		side.Add(t)
 	}
-	left := container.NewBorder(nil, container.NewVBox(widget.NewSeparator(), ui.online, text("v"+appVersion, cMuted, 12, false)), nil, nil, side)
+	exit := newTileSized(theme.LogoutIcon(), "Exit", cBtn, false, 18, 13, 10, 8, func() { ui.win.Close() })
+	left := container.NewBorder(nil, container.NewVBox(widget.NewSeparator(), ui.online, text("v"+appVersion, cMuted, 12, false), pad(exit, 0, 4)), nil, nil, side)
 	ui.show(ui.current)
 	ui.win.SetContent(container.NewBorder(nil, nil, pad(container.NewGridWrap(fyne.NewSize(170, 700), left), 8, 12), nil, pad(container.NewStack(ui.pages...), 20, 20)))
 	ui.sync()

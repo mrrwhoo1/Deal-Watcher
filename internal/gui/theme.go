@@ -257,16 +257,20 @@ type tile struct {
 }
 
 func newTile(res fyne.Resource, label string, fill color.NRGBA, center bool, tapped func()) *tile {
+	return newTileSized(res, label, fill, center, 20, 14, 14, 12, tapped)
+}
+
+func newTileSized(res fyne.Resource, label string, fill color.NRGBA, center bool, iconSize, textSize, padX, padY float32, tapped func()) *tile {
 	img := canvas.NewImageFromResource(res)
 	img.FillMode = canvas.ImageFillContain
-	img.SetMinSize(fyne.NewSize(20, 20))
-	lbl := text(label, cText, 14, false)
+	img.SetMinSize(fyne.NewSize(iconSize, iconSize))
+	lbl := text(label, cText, textSize, false)
 	row := container.NewHBox(container.NewCenter(img), lbl)
 	var body fyne.CanvasObject = row
 	if center {
 		body = container.NewCenter(row)
 	}
-	t := &tile{bg: rect(fill, 10), img: img, label: lbl, res: res, fill: fill, body: pad(body, 14, 12), tapped: tapped}
+	t := &tile{bg: rect(fill, 10), img: img, label: lbl, res: res, fill: fill, body: pad(body, padX, padY), tapped: tapped}
 	t.ExtendBaseWidget(t)
 	t.paint(fill)
 	return t

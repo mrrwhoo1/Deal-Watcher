@@ -16,9 +16,9 @@ func TestDealFilters(t *testing.T) {
 	recent := row(floatPtr(0.1), now.Add(-time.Minute))
 	older := row(floatPtr(0.5), now.Add(-20*time.Minute))
 	yesterday := row(floatPtr(1.0), now.Add(-26*time.Hour)) // "1 day ago" - must NOT count as today
-	three := row(floatPtr(3), now.Add(-3*24*time.Hour))
-	week := row(floatPtr(6), now.Add(-6*24*time.Hour))
-	ancient := row(floatPtr(40), now.Add(-40*24*time.Hour))
+	three := row(floatPtr(0), now.Add(-3*24*time.Hour))
+	week := row(floatPtr(0), now.Add(-6*24*time.Hour))
+	ancient := row(floatPtr(0), now.Add(-40*24*time.Hour))
 	unknownRecent := row(nil, now.Add(-2*time.Minute))
 	unknownYesterday := row(nil, now.Add(-26*time.Hour))
 
