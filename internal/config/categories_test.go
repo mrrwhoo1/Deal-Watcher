@@ -29,6 +29,9 @@ func TestPresetCategoriesAndGeneratedURLs(t *testing.T) {
 		if !strings.HasPrefix(u, "https://www.facebook.com/marketplace/lusaka/search?query=") {
 			t.Fatalf("unexpected URL %q", u)
 		}
+		if !strings.Contains(u, "sortBy=creation_time_descend") || !strings.Contains(u, "daysSinceListed=1") {
+			t.Fatalf("URL missing newest-first/date filter: %q", u)
+		}
 	}
 
 	// Custom "Other" term and manual include keyword both generate their own link.

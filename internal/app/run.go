@@ -149,7 +149,7 @@ func defaultConfigYAML() string {
 			},
 		},
 		Watcher: config.Watcher{
-			IntervalMinutes: 7, JitterSeconds: 25, MaxListingsPerSearch: 30,
+			IntervalMinutes: 7, JitterSeconds: 25, MaxListingsPerSearch: 80,
 			Headless: true, ProfileDir: ".fb_profile", DBPath: "deals.db",
 			LogPath: "watcher.log", MaxAgeDays: config.FloatPtr(2), SkipIfAgeUnknown: false,
 		},

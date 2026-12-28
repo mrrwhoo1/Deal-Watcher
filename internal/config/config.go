@@ -124,7 +124,7 @@ func (c *Config) applyDefaults() {
 		c.Watcher.IntervalMinutes = 7
 	}
 	if c.Watcher.MaxListingsPerSearch <= 0 {
-		c.Watcher.MaxListingsPerSearch = 30
+		c.Watcher.MaxListingsPerSearch = 80
 	}
 	if c.Watcher.ProfileDir == "" {
 		c.Watcher.ProfileDir = ".fb_profile"

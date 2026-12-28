@@ -94,12 +94,12 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	return r.checkOnce(ctx)
 }
 
-// scanTimeout gives every search URL its own time allowance plus headroom for
-// description fetches, so adding categories never causes a scan to cut off early.
+// scanTimeout gives every search URL its own time allowance (including a
+// possible navigation retry) plus headroom for description fetches.
 func scanTimeout(searchURLs int) time.Duration {
-	d := 10*time.Minute + time.Duration(searchURLs)*45*time.Second
-	if d > 30*time.Minute {
-		d = 30 * time.Minute
+	d := 8*time.Minute + time.Duration(searchURLs)*90*time.Second
+	if d > 40*time.Minute {
+		d = 40 * time.Minute
 	}
 	return d
 }
@@ -171,10 +171,11 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 			return ctx.Err()
 		default:
 		}
-		r.logf("Scanning: %s", searchURL)
-		rawListings, err := scraper.CollectListings(bctx, searchURL, r.cfg.Watcher.MaxListingsPerSearch)
+		freshURL := scraper.EnsureFreshSort(searchURL, r.cfg.Watcher.MaxAgeDays)
+		r.logf("Scanning: %s", freshURL)
+		rawListings, err := scraper.CollectListings(bctx, freshURL, r.cfg.Watcher.MaxListingsPerSearch)
 		if err != nil {
-			r.logf("Scrape failed for %s: %v", searchURL, err)
+			r.logf("Scrape failed for %s: %v", freshURL, err)
 			continue
 		}
 		for _, raw := range rawListings {

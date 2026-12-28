@@ -34,8 +34,12 @@ func CitySlug(city string) string {
 }
 
 // SearchURL builds a Facebook Marketplace search link for a single query.
+// Sorting by newest and limiting to the last day surfaces fresh posts first
+// instead of relevance-ranked older listings.
 func SearchURL(city, query string) string {
-	return "https://www.facebook.com/marketplace/" + CitySlug(city) + "/search?query=" + url.QueryEscape(strings.TrimSpace(query))
+	return "https://www.facebook.com/marketplace/" + CitySlug(city) +
+		"/search?query=" + url.QueryEscape(strings.TrimSpace(query)) +
+		"&daysSinceListed=1&sortBy=creation_time_descend&exact=false"
 }
 
 // SearchURLs builds one Marketplace search link per query, de-duplicated.
