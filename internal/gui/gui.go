@@ -59,12 +59,14 @@ type AppUI struct {
 	font     string
 	fontSize string
 
-	deals                        []store.DealRow
-	events                       []event
-	alerts, found                int
-	lastScan, nextScan           time.Time
-	scanning, loggingIn, halting bool
-	current                      int
+	deals                         []store.DealRow
+	events                        []event
+	alerts, found                 int
+	lastScan, nextScan, scanStart time.Time
+	scanning, loggingIn, halting  bool
+	current                       int
+	dealFilter                    string
+	dealCount                     *canvas.Text
 
 	total, newAlerts, last, state, stateSub, next, header *canvas.Text
 	stateIcon                                             *widget.Icon
@@ -87,10 +89,11 @@ func Run(cfg *config.Config, cfgPath string, st *store.Store) {
 
 	ui := &AppUI{
 		fyneApp: a, win: w, cfg: cfg, cfgPath: cfgPath, store: st,
-		mode:     a.Preferences().StringWithFallback("theme_mode", savedMode(a)),
-		accent:   a.Preferences().StringWithFallback("accent", "Indigo"),
-		font:     a.Preferences().StringWithFallback("font_family", fontDefault),
-		fontSize: a.Preferences().StringWithFallback("font_size", "Normal"),
+		mode:       a.Preferences().StringWithFallback("theme_mode", savedMode(a)),
+		accent:     a.Preferences().StringWithFallback("accent", "Indigo"),
+		font:       a.Preferences().StringWithFallback("font_family", fontDefault),
+		fontSize:   a.Preferences().StringWithFallback("font_size", "Normal"),
+		dealFilter: dealFilterAll,
 	}
 	ui.applyTheme()
 	ui.online = text("● Checking...", cMuted, 13, false)
@@ -193,7 +196,7 @@ func (ui *AppUI) callbacks() watcher.Callbacks {
 func (ui *AppUI) onStatus(s string) {
 	switch {
 	case strings.HasPrefix(s, "Checking"):
-		ui.scanning, ui.found, ui.nextScan = true, 0, time.Time{}
+		ui.scanning, ui.found, ui.nextScan, ui.scanStart = true, 0, time.Time{}, time.Now()
 	case strings.HasPrefix(s, "Next check in "):
 		if d, err := time.ParseDuration(strings.TrimPrefix(s, "Next check in ")); err == nil {
 			ui.nextScan = time.Now().Add(d)
@@ -367,18 +370,65 @@ func (ui *AppUI) openListing(raw string) {
 	}
 }
 
+const (
+	dealFilterRecent = "Recent (7 min)"
+	dealFilterToday  = "Today"
+	dealFilter3Days  = "3 days"
+	dealFilterWeek   = "Week"
+	dealFilterAll    = "All"
+)
+
+var dealFilters = []string{dealFilterRecent, dealFilterToday, dealFilter3Days, dealFilterWeek, dealFilterAll}
+
+func (ui *AppUI) matchesDealFilter(r store.DealRow) bool {
+	switch ui.dealFilter {
+	case dealFilterRecent:
+		t, err := time.Parse(time.RFC3339, r.FirstSeen)
+		if err != nil {
+			return false
+		}
+		cutoff := ui.scanStart
+		if cutoff.IsZero() {
+			interval := ui.cfg.Watcher.IntervalMinutes
+			if interval <= 0 {
+				interval = 7
+			}
+			cutoff = time.Now().Add(-time.Duration(interval) * time.Minute)
+		}
+		return !t.Before(cutoff.Add(-2 * time.Second))
+	case dealFilterAll, "":
+		return true
+	default:
+		days := 0.0
+		if r.AgeDays != nil {
+			days = *r.AgeDays
+		} else if t, err := time.Parse(time.RFC3339, r.FirstSeen); err == nil {
+			days = time.Since(t).Hours() / 24
+		}
+		max := 1.0
+		switch ui.dealFilter {
+		case dealFilter3Days:
+			max = 3
+		case dealFilterWeek:
+			max = 7
+		}
+		return days <= max
+	}
+}
+
 func (ui *AppUI) dealsPage() fyne.CanvasObject {
 	ui.dealList = widget.NewList(
 		func() int { return len(ui.deals) },
 		func() fyne.CanvasObject {
 			t := widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 			t.Truncation = fyne.TextTruncateEllipsis
-			meta, posted := widget.NewLabel(""), widget.NewLabel("")
-			meta.Truncation, posted.Truncation = fyne.TextTruncateEllipsis, fyne.TextTruncateEllipsis
+			meta, posted, desc := widget.NewLabel(""), widget.NewLabel(""), widget.NewLabel("")
+			meta.Truncation, posted.Truncation, desc.Truncation = fyne.TextTruncateEllipsis, fyne.TextTruncateEllipsis, fyne.TextTruncateEllipsis
 			meta.Importance = widget.HighImportance // price line follows the color theme
 			meta.TextStyle.Bold = true
+			desc.Importance = widget.LowImportance
 			msg := widget.NewButtonWithIcon("Message", theme.MailSendIcon(), nil)
-			return container.NewBorder(nil, nil, nil, pad(container.NewCenter(msg), 20, 0), container.NewVBox(t, meta, posted))
+			return container.NewBorder(nil, nil, nil, pad(container.NewCenter(msg), 20, 0), container.NewVBox(t, meta, posted, desc))
 		},
 		func(id widget.ListItemID, o fyne.CanvasObject) {
 			d, row := ui.deals[id], o.(*fyne.Container)
@@ -394,6 +444,7 @@ func (ui *AppUI) dealsPage() fyne.CanvasObject {
 				postedAge = "unknown"
 			}
 			info.Objects[2].(*widget.Label).SetText("Posted: " + postedAge + "   •   Seen: " + shortTime(d.FirstSeen))
+			info.Objects[3].(*widget.Label).SetText(strings.Join(strings.Fields(d.Description), " "))
 			buttons := row.Objects[1].(*fyne.Container).Objects[0].(*fyne.Container)
 			buttons.Objects[0].(*widget.Button).OnTapped = func() {
 				if id < len(ui.deals) {
@@ -408,10 +459,44 @@ func (ui *AppUI) dealsPage() fyne.CanvasObject {
 		ui.dealList.Unselect(id)
 	}
 	ui.empty = container.NewCenter(container.NewVBox(icon(theme.SearchIcon(), 56),
-		container.NewCenter(text("No deals yet", cText, 20, true)),
-		container.NewCenter(text("Press Scan Now on the Dashboard to look for some.", cMuted, 14, false))))
+		container.NewCenter(text("No deals in this view", cText, 20, true)),
+		container.NewCenter(text("Try another filter, or press Scan Now on the Dashboard.", cMuted, 14, false))))
+	ui.dealCount = text("", cMuted, 12, false)
+	filterBtns := map[string]*widget.Button{}
+	bar := container.NewHBox()
+	for _, name := range dealFilters {
+		f := name
+		btn := widget.NewButton(f, func() {
+			ui.dealFilter = f
+			for k, b := range filterBtns {
+				if k == f {
+					b.Importance = widget.HighImportance
+				} else {
+					b.Importance = widget.MediumImportance
+				}
+				b.Refresh()
+			}
+			ui.refreshDeals()
+		})
+		filterBtns[f] = btn
+		bar.Add(btn)
+	}
+	if ui.dealFilter == "" {
+		ui.dealFilter = dealFilterAll
+	}
+	for k, b := range filterBtns {
+		if k == ui.dealFilter {
+			b.Importance = widget.HighImportance
+		} else {
+			b.Importance = widget.MediumImportance
+		}
+	}
+	bar.Add(ui.dealCount)
 	ui.showEmpty()
-	return page("Deals", "Click a deal or Message to open it on Facebook.", container.NewStack(ui.dealList, ui.empty))
+	return container.NewBorder(
+		container.NewVBox(text("Deals", cText, 26, true),
+			text("Click a deal or Message to open it on Facebook.", cMuted, 14, false), bar),
+		nil, nil, nil, card(container.NewStack(ui.dealList, ui.empty)))
 }
 
 func page(title, sub string, body fyne.CanvasObject) fyne.CanvasObject {
@@ -433,6 +518,14 @@ var ageOptions = []struct {
 }
 
 func (ui *AppUI) preferencesPage() fyne.CanvasObject {
+	lines := func(s string) (out []string) {
+		for _, l := range strings.Split(s, "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				out = append(out, l)
+			}
+		}
+		return
+	}
 	min, max := widget.NewEntry(), widget.NewEntry()
 	inc, exc := widget.NewMultiLineEntry(), widget.NewMultiLineEntry()
 	inc.SetMinRowsVisible(6)
@@ -444,6 +537,84 @@ func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 	max.SetText(strconv.Itoa(ui.cfg.Price.Max))
 	inc.SetText(strings.Join(ui.cfg.IncludeKeywords, "\n"))
 	exc.SetText(strings.Join(ui.cfg.ExcludeKeywords, "\n"))
+
+	// Preset categories auto-fill the include/exclude boxes and generate
+	// Marketplace search links. Custom terms and extra include keywords do too.
+	selected := map[string]bool{}
+	for _, n := range ui.cfg.Categories {
+		selected[n] = true
+	}
+	checks := map[string]*widget.Check{}
+	catGrid := container.NewGridWithColumns(3)
+	for _, c := range config.Categories {
+		ch := widget.NewCheck(c.Name, nil)
+		ch.SetChecked(selected[c.Name])
+		checks[c.Name] = ch
+		catGrid.Add(ch)
+	}
+	custom := widget.NewMultiLineEntry()
+	custom.SetPlaceHolder("e.g. land")
+	custom.SetMinRowsVisible(2)
+	custom.Scroll, custom.Wrapping = container.ScrollNone, fyne.TextWrapOff
+	custom.SetText(strings.Join(ui.cfg.CustomTerms, "\n"))
+	selectedNames := func() []string {
+		out := []string{}
+		for _, c := range config.Categories {
+			if checks[c.Name].Checked {
+				out = append(out, c.Name)
+			}
+		}
+		return out
+	}
+	preview := text("", cMuted, 12, false)
+	updatePreview := func() {
+		urls := config.GeneratedSearchURLs(ui.cfg.Location.City, selectedNames(), lines(custom.Text), lines(inc.Text))
+		preview.Text = fmt.Sprintf("%d Marketplace searches generated", len(urls))
+		preview.Refresh()
+	}
+	applyPresetChange := func(prevSel, prevCustom []string) {
+		prevInc, prevExc, _ := config.PresetKeywords(prevSel)
+		newInc, newExc, _ := config.PresetKeywords(selectedNames())
+		nowCustom := lines(custom.Text)
+		removedInc := append(config.Difference(prevInc, newInc), config.Difference(prevCustom, nowCustom)...)
+		removedExc := config.Difference(prevExc, newExc)
+		addedInc := append(config.Difference(newInc, prevInc), config.Difference(nowCustom, prevCustom)...)
+		addedExc := config.Difference(newExc, prevExc)
+		inc.SetText(strings.Join(config.UniqueStrings(append(config.Difference(lines(inc.Text), removedInc), addedInc...)), "\n"))
+		exc.SetText(strings.Join(config.UniqueStrings(append(config.Difference(lines(exc.Text), removedExc), addedExc...)), "\n"))
+	}
+	prevCustom := lines(custom.Text)
+	for name, ch := range checks {
+		catName := name
+		ch.OnChanged = func(checked bool) {
+			prev := selectedNames()
+			if checked {
+				prev = config.Difference(prev, []string{catName})
+			} else {
+				prev = append(prev, catName)
+			}
+			applyPresetChange(prev, prevCustom)
+			prevCustom = lines(custom.Text)
+			updatePreview()
+		}
+	}
+	custom.OnChanged = func(string) {
+		now := lines(custom.Text)
+		base := config.Difference(lines(inc.Text), config.Difference(prevCustom, now))
+		inc.SetText(strings.Join(config.UniqueStrings(append(base, config.Difference(now, prevCustom)...)), "\n"))
+		prevCustom = now
+		updatePreview()
+	}
+	inc.OnChanged = func(string) { updatePreview() }
+	previewLinks := widget.NewButton("Preview search links", func() {
+		urls := config.GeneratedSearchURLs(ui.cfg.Location.City, selectedNames(), lines(custom.Text), lines(inc.Text))
+		body := strings.Join(urls, "\n")
+		if len(urls) > 40 {
+			body = strings.Join(urls[:40], "\n") + fmt.Sprintf("\n... and %d more", len(urls)-40)
+		}
+		dialog.ShowInformation("Generated searches", body, ui.win)
+	})
+	updatePreview()
 
 	labels := make([]string, len(ageOptions))
 	for i, o := range ageOptions {
@@ -462,14 +633,6 @@ func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 	unknown := widget.NewCheck("Include listings with no posted date", nil)
 	unknown.SetChecked(!ui.cfg.Watcher.SkipIfAgeUnknown)
 
-	lines := func(s string) (out []string) {
-		for _, l := range strings.Split(s, "\n") {
-			if l = strings.TrimSpace(l); l != "" {
-				out = append(out, l)
-			}
-		}
-		return
-	}
 	e := ui.cfg.Alerts.Email
 	blankIf := func(v, placeholder string) string {
 		if v == placeholder {
@@ -509,7 +672,9 @@ func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 		}
 		ui.save(func(c *config.Config) {
 			c.Price.Min, c.Price.Max = lo, hi
+			c.Categories, c.CustomTerms = selectedNames(), lines(custom.Text)
 			c.IncludeKeywords, c.ExcludeKeywords = lines(inc.Text), lines(exc.Text)
+			c.Location.SearchURLs = config.GeneratedSearchURLs(c.Location.City, c.Categories, c.CustomTerms, c.IncludeKeywords)
 			m := &c.Alerts.Email
 			m.Enabled = mailOn.Checked
 			if mailOn.Checked {
@@ -522,15 +687,20 @@ func (ui *AppUI) preferencesPage() fyne.CanvasObject {
 			c.Watcher.MaxAgeDays = maxDays
 			c.Watcher.SkipIfAgeUnknown = !unknown.Checked
 		})
+		ui.build()
 	})
 	field := func(name string, o fyne.CanvasObject) fyne.CanvasObject {
 		return pad(container.NewVBox(text(name, cText, 14, true), o), 4, 10)
 	}
 	save.Importance = widget.HighImportance
 	fields := container.NewVBox(
+		pad(text("What to watch", cText, 18, true), 4, 10),
+		field("Categories (auto-fills keywords and search links)", catGrid),
+		field("Other — anything else to search, one per line", custom),
+		container.NewHBox(preview, previewLinks), widget.NewSeparator(),
 		container.NewGridWithColumns(2, field("Min price (ZMW)", min), field("Max price (ZMW)", max)),
 		field("Max listing age", age), pad(unknown, 0, 6),
-		field("Include keywords", inc), widget.NewSeparator(), field("Exclude keywords", exc),
+		field("Include keywords (extra words also get their own search link)", inc), widget.NewSeparator(), field("Exclude keywords", exc),
 		pad(text("Email updates", cText, 18, true), 4, 10), mailOn,
 		field("Gmail address", addr), field("App password", pass), help, field("Send to", to))
 	bottom := pad(container.NewCenter(container.NewGridWrap(fyne.NewSize(240, 40), save)), 0, 8)
@@ -774,10 +944,20 @@ func (ui *AppUI) refreshDeals() {
 		ui.appendLog(fmt.Sprint("Failed to load deals: ", err, err2))
 		return
 	}
-	ui.deals = rows
+	filtered := make([]store.DealRow, 0, len(rows))
+	for _, r := range rows {
+		if ui.matchesDealFilter(r) {
+			filtered = append(filtered, r)
+		}
+	}
+	ui.deals = filtered
 	ui.dealList.Refresh()
 	ui.showEmpty()
 	setText(ui.total, strconv.Itoa(n), cText)
+	if ui.dealCount != nil {
+		ui.dealCount.Text = fmt.Sprintf("  %d of %d", len(filtered), n)
+		ui.dealCount.Refresh()
+	}
 }
 
 func (ui *AppUI) startWatcher() {

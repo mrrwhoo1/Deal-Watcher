@@ -13,6 +13,7 @@ import (
 type Listing struct {
 	ListingID    string
 	Title        string
+	Description  string
 	PriceZMW     *int
 	PriceText    string
 	Location     string
@@ -25,7 +26,9 @@ type Listing struct {
 	AgeDays      *float64
 }
 
-func Normalize(s string) string { return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ") }
+func Normalize(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
+}
 
 var priceWithCurrency = regexp.MustCompile(`(?i)(?:ZMW|ZMK|K)\s*([0-9][0-9,\. ]{1,12})`)
 var anyNumber = regexp.MustCompile(`([0-9][0-9,\. ]{2,12})`)
@@ -107,7 +110,7 @@ func KeywordMatch(text string, keywords []string) (string, bool) {
 	return "", false
 }
 
-func IsExcluded(text string, exclude []string) (string, bool) { return KeywordMatch(text, exclude) }
+func IsExcluded(text string, exclude []string) (string, bool)     { return KeywordMatch(text, exclude) }
 func MatchesInclude(text string, include []string) (string, bool) { return KeywordMatch(text, include) }
 
 func PickGreatDealModel(title string, greatDeals map[string]int) (string, *int) {
@@ -127,11 +130,12 @@ func PickGreatDealModel(title string, greatDeals map[string]int) (string, *int) 
 }
 
 type RawListing struct {
-	Title     string
-	PriceText string
-	Location  string
-	AgeText   string
-	URL       string
+	Title       string
+	Description string
+	PriceText   string
+	Location    string
+	AgeText     string
+	URL         string
 }
 
 func ExtractListingID(url string) string {
@@ -159,7 +163,8 @@ func Evaluate(raw RawListing, cfg *config.Config, searchURL string) (*Listing, s
 	if id == "" {
 		return nil, ""
 	}
-	full := title + " " + priceText + " " + location
+	description := strings.TrimSpace(raw.Description)
+	full := title + " " + description + " " + priceText + " " + location
 	matched, ok := MatchesInclude(full, cfg.IncludeKeywords)
 	if !ok {
 		return nil, ""
@@ -208,6 +213,7 @@ func Evaluate(raw RawListing, cfg *config.Config, searchURL string) (*Listing, s
 	return &Listing{
 		ListingID:    id,
 		Title:        title,
+		Description:  description,
 		PriceZMW:     price,
 		PriceText:    priceText,
 		Location:     location,

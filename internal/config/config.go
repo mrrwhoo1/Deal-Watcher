@@ -49,6 +49,8 @@ type Config struct {
 	Location        Location       `yaml:"location"`
 	Currency        string         `yaml:"currency"`
 	Price           Price          `yaml:"price"`
+	Categories      []string       `yaml:"categories,omitempty"`
+	CustomTerms     []string       `yaml:"custom_terms,omitempty"`
 	IncludeKeywords []string       `yaml:"include_keywords"`
 	ExcludeKeywords []string       `yaml:"exclude_keywords"`
 	GreatDeals      map[string]int `yaml:"great_deals"`
@@ -139,4 +141,21 @@ func (c *Config) applyDefaults() {
 	if c.Alerts.Email.SMTPPort == 0 {
 		c.Alerts.Email.SMTPPort = 587
 	}
+	// Existing phone-focused configs predate the categories field: infer Phones
+	// so the Settings UI shows the matching preset instead of an empty selection.
+	if len(c.Categories) == 0 && len(c.Location.SearchURLs) > 0 {
+		phoneInc, _, _ := PresetKeywords([]string{"Phones"})
+		have := map[string]bool{}
+		for _, kw := range c.IncludeKeywords {
+			have[NormalizeKeywords(kw)] = true
+		}
+		for _, kw := range phoneInc {
+			if have[NormalizeKeywords(kw)] {
+				c.Categories = []string{"Phones"}
+				break
+			}
+		}
+	}
 }
+
+func FloatPtr(v float64) *float64 { return &v }

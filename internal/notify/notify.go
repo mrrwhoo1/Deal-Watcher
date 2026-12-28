@@ -195,6 +195,37 @@ func psQuote(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "'", "''"), "\n", " ")
 }
 
+func emailMessage(from, to string, l *filter.Listing) string {
+	subject := "Deal"
+	if l.IsHot {
+		subject = "HOT DEAL"
+	}
+	subject = fmt.Sprintf("[%s] %s - %s", subject, l.Title, l.PriceText)
+	lines := []string{
+		fmt.Sprintf("Title: %s", l.Title),
+		fmt.Sprintf("Price: %s", l.PriceText),
+		fmt.Sprintf("Location: %s", empty(l.Location, "n/a")),
+		fmt.Sprintf("Age: %s", empty(l.AgeText, "unknown")),
+	}
+	if d := strings.TrimSpace(l.Description); d != "" {
+		lines = append(lines, fmt.Sprintf("Description: %s", d))
+	}
+	lines = append(lines,
+		fmt.Sprintf("Matched: %s", empty(l.MatchedModel, "n/a")),
+		fmt.Sprintf("Why: %s", l.Reason),
+		fmt.Sprintf("Link: %s", l.URL),
+		fmt.Sprintf("Search: %s", l.SearchURL),
+	)
+	return strings.Join(append([]string{
+		fmt.Sprintf("Subject: %s", subject),
+		fmt.Sprintf("From: %s", from),
+		fmt.Sprintf("To: %s", to),
+		"MIME-Version: 1.0",
+		"Content-Type: text/plain; charset=UTF-8",
+		"",
+	}, lines...), "\r\n")
+}
+
 func Email(cfg *config.Config, l *filter.Listing) error {
 	e := cfg.Alerts.Email
 	if e.SMTPHost == "" || e.SMTPUser == "" || e.SMTPPassword == "" {
@@ -208,27 +239,7 @@ func Email(cfg *config.Config, l *filter.Listing) error {
 	if to == "" {
 		to = e.SMTPUser
 	}
-	subject := "Deal"
-	if l.IsHot {
-		subject = "HOT DEAL"
-	}
-	subject = fmt.Sprintf("[%s] %s - %s", subject, l.Title, l.PriceText)
-	msg := strings.Join([]string{
-		fmt.Sprintf("Subject: %s", subject),
-		fmt.Sprintf("From: %s", from),
-		fmt.Sprintf("To: %s", to),
-		"MIME-Version: 1.0",
-		"Content-Type: text/plain; charset=UTF-8",
-		"",
-		fmt.Sprintf("Title: %s", l.Title),
-		fmt.Sprintf("Price: %s", l.PriceText),
-		fmt.Sprintf("Location: %s", empty(l.Location, "n/a")),
-		fmt.Sprintf("Age: %s", empty(l.AgeText, "unknown")),
-		fmt.Sprintf("Matched: %s", empty(l.MatchedModel, "n/a")),
-		fmt.Sprintf("Why: %s", l.Reason),
-		fmt.Sprintf("Link: %s", l.URL),
-		fmt.Sprintf("Search: %s", l.SearchURL),
-	}, "\r\n")
+	msg := emailMessage(from, to, l)
 
 	addr := net.JoinHostPort(e.SMTPHost, fmt.Sprint(e.SMTPPort))
 	auth := smtp.PlainAuth("", e.SMTPUser, e.SMTPPassword, e.SMTPHost)

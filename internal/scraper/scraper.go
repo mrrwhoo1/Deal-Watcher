@@ -2,6 +2,7 @@ package scraper
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"regexp"
@@ -117,6 +118,98 @@ func CollectListings(ctx context.Context, searchURL string, maxItems int) ([]fil
 	}
 	log.Printf("Found %d raw listings on %s", len(results), searchURL)
 	return results, nil
+}
+
+// CollectDescription opens a single Marketplace item page and reads the post's
+// description from Facebook's embedded Relay payload (with a DOM fallback).
+func CollectDescription(ctx context.Context, itemURL string) (string, error) {
+	navCtx, cancel := context.WithTimeout(ctx, 16*time.Second)
+	defer cancel()
+	var scripts, body string
+	if err := chromedp.Run(navCtx,
+		chromedp.Navigate(itemURL),
+		chromedp.Sleep(2*time.Second),
+		chromedp.Evaluate(`[...document.querySelectorAll('script')].map(s => s.textContent || '').join('\n')`, &scripts),
+	); err != nil {
+		return "", err
+	}
+	if d := relayDescription(scripts); d != "" {
+		return d, nil
+	}
+	_ = chromedp.Run(navCtx,
+		chromedp.Sleep(2*time.Second),
+		chromedp.Evaluate(`document.body.innerText`, &body),
+	)
+	return domDescription(body), nil
+}
+
+var descriptionMarkers = []string{
+	`"redacted_description":{"text":`,
+	`"description":{"text":`,
+}
+
+func relayDescription(scripts string) string {
+	for _, marker := range descriptionMarkers {
+		idx := strings.Index(scripts, marker)
+		if idx < 0 {
+			continue
+		}
+		var s string
+		if err := json.NewDecoder(strings.NewReader(scripts[idx+len(marker):])).Decode(&s); err == nil {
+			if s = strings.TrimSpace(s); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func domDescription(body string) string {
+	lines := []string{}
+	for _, ln := range strings.Split(body, "\n") {
+		if s := strings.TrimSpace(ln); s != "" {
+			lines = append(lines, s)
+		}
+	}
+	start := -1
+	for i, ln := range lines {
+		if ln == "Details" || ln == "Condition" {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	out := []string{}
+	for _, ln := range lines[start:] {
+		low := strings.ToLower(ln)
+		if strings.HasPrefix(low, "seller information") || strings.HasPrefix(low, "related searches") ||
+			strings.Contains(ln, "Location is approximate") || ln == "Message" || ln == "Save" || ln == "Share" {
+			break
+		}
+		if isConditionLine(ln) || strings.HasPrefix(low, "listed ") || strings.HasPrefix(low, "zmw") {
+			continue
+		}
+		if len(ln) < 3 {
+			continue
+		}
+		out = append(out, ln)
+		if len(out) >= 6 {
+			break
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, " "))
+}
+
+func isConditionLine(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "new", "like new", "good", "fair", "used - like new", "used - good",
+		"used - fair", "used – like new", "used – good", "used – fair",
+		"for parts or not working", "used", "condition":
+		return true
+	}
+	return false
 }
 
 func formatAge(now time.Time, unix int64) string {

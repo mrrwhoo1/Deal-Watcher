@@ -140,6 +140,7 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 	defer cancel()
 
 	seenThisRun := map[string]bool{}
+	descriptionCache := map[string]string{}
 	newCount := 0
 	for _, searchURL := range r.cfg.Location.SearchURLs {
 		select {
@@ -168,16 +169,41 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 				r.logf("DB status error: %v", err)
 				continue
 			}
+			if status == "notified" {
+				continue
+			}
+			// New or unnotified: read the post description so email alerts and
+			// keyword filters see what the seller actually wrote.
+			if desc, ok := descriptionCache[deal.ListingID]; ok {
+				deal.Description = desc
+			} else {
+				desc, derr := scraper.CollectDescription(bctx, deal.URL)
+				if derr != nil {
+					r.logf("Description fetch failed for %s: %v", deal.ListingID, derr)
+				}
+				descriptionCache[deal.ListingID] = desc
+				deal.Description = desc
+			}
+			if deal.Description != "" {
+				raw2 := filter.RawListing{
+					Title: deal.Title, Description: deal.Description,
+					PriceText: deal.PriceText, Location: deal.Location,
+					AgeText: deal.AgeText, URL: deal.URL,
+				}
+				rechecked, _ := filter.Evaluate(raw2, r.cfg, searchURL)
+				if rechecked == nil {
+					continue
+				}
+				deal = rechecked
+			}
 			if status == "new" {
 				if err := r.store.Insert(deal); err != nil {
 					r.logf("DB insert error: %v", err)
 					continue
 				}
+			} else if err := r.store.UpdateDescription(deal.ListingID, deal.Description); err != nil {
+				r.logf("DB description update error: %v", err)
 			}
-			if status == "notified" {
-				continue
-			}
-			// new or unnotified
 			alerted := notify.Alert(r.cfg, deal)
 			if alerted || !r.cfg.Alerts.Desktop && !r.cfg.Alerts.Email.Enabled {
 				_ = r.store.MarkNotified(deal.ListingID)

@@ -11,6 +11,23 @@ import (
 	"dealwatcher/internal/filter"
 )
 
+func TestEmailIncludesDescription(t *testing.T) {
+	l := &filter.Listing{
+		Title: "iPhone 11", PriceText: "ZMW2,200", Location: "Lusaka",
+		AgeText: "2 hours ago", MatchedModel: "iphone 11",
+		Description: "No face iPhone 11 64gb battery health 76%",
+		Reason:      "matched 'iphone 11'",
+		URL:         "https://www.facebook.com/marketplace/item/123/",
+	}
+	msg := emailMessage("a@gmail.com", "b@gmail.com", l)
+	if !strings.Contains(msg, "Description: No face iPhone 11 64gb battery health 76%") {
+		t.Fatalf("email missing post description:\n%s", msg)
+	}
+	if !strings.Contains(msg, "Link: https://www.facebook.com/marketplace/item/123/") {
+		t.Fatal("email missing listing link")
+	}
+}
+
 func TestSignalParsing(t *testing.T) {
 	line := ":1.42 -> /org/freedesktop/Notifications: org.freedesktop.Notifications.ActionInvoked(uint32 42, 'default')"
 	m := actionInvokedRe.FindStringSubmatch(line)

@@ -17,6 +17,7 @@ type Store struct {
 type DealRow struct {
 	ListingID    string
 	Title        string
+	Description  string
 	PriceZMW     *int
 	PriceText    string
 	Location     string
@@ -58,6 +59,7 @@ func (s *Store) init() error {
 		CREATE TABLE IF NOT EXISTS listings (
 			listing_id TEXT PRIMARY KEY,
 			title TEXT,
+			description TEXT DEFAULT '',
 			price_zmw INTEGER,
 			price_text TEXT,
 			location TEXT,
@@ -103,6 +105,11 @@ func (s *Store) init() error {
 			return err
 		}
 	}
+	if !cols["description"] {
+		if _, err := s.db.Exec(`ALTER TABLE listings ADD COLUMN description TEXT DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -132,11 +139,20 @@ func (s *Store) Insert(l *filter.Listing) error {
 	}
 	_, err := s.db.Exec(`
 		INSERT OR IGNORE INTO listings
-		(listing_id, title, price_zmw, price_text, location, url, search_url,
+		(listing_id, title, description, price_zmw, price_text, location, url, search_url,
 		 matched_model, is_hot, reason, age_text, age_days, first_seen, notified)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-	`, l.ListingID, l.Title, price, l.PriceText, l.Location, l.URL, l.SearchURL,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+	`, l.ListingID, l.Title, l.Description, price, l.PriceText, l.Location, l.URL, l.SearchURL,
 		l.MatchedModel, boolToInt(l.IsHot), l.Reason, l.AgeText, ageDays, time.Now().Format(time.RFC3339))
+	return err
+}
+
+// UpdateDescription fills in a post description for a previously stored listing.
+func (s *Store) UpdateDescription(listingID, description string) error {
+	if description == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE listings SET description = ? WHERE listing_id = ? AND (description IS NULL OR description = '')`, description, listingID)
 	return err
 }
 
@@ -150,7 +166,7 @@ func (s *Store) Recent(limit int) ([]DealRow, error) {
 		limit = 500
 	}
 	rows, err := s.db.Query(`
-		SELECT listing_id, title, price_zmw, price_text, location, url, search_url,
+		SELECT listing_id, title, description, price_zmw, price_text, location, url, search_url,
 		       matched_model, is_hot, reason, age_text, age_days, first_seen, notified
 		FROM listings
 		ORDER BY first_seen DESC, rowid DESC
@@ -166,7 +182,7 @@ func (s *Store) Recent(limit int) ([]DealRow, error) {
 		var price sql.NullInt64
 		var ageDays sql.NullFloat64
 		var isHot, notified int
-		if err := rows.Scan(&r.ListingID, &r.Title, &price, &r.PriceText, &r.Location, &r.URL, &r.SearchURL,
+		if err := rows.Scan(&r.ListingID, &r.Title, &r.Description, &price, &r.PriceText, &r.Location, &r.URL, &r.SearchURL,
 			&r.MatchedModel, &isHot, &r.Reason, &r.AgeText, &ageDays, &r.FirstSeen, &notified); err != nil {
 			return nil, err
 		}
