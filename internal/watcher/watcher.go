@@ -2,6 +2,7 @@ package watcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
@@ -93,6 +94,16 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	return r.checkOnce(ctx)
 }
 
+// scanTimeout gives every search URL its own time allowance plus headroom for
+// description fetches, so adding categories never causes a scan to cut off early.
+func scanTimeout(searchURLs int) time.Duration {
+	d := 10*time.Minute + time.Duration(searchURLs)*45*time.Second
+	if d > 30*time.Minute {
+		d = 30 * time.Minute
+	}
+	return d
+}
+
 func (r *Runner) runLoop() {
 	maxAge := "any"
 	if r.cfg.Watcher.MaxAgeDays != nil {
@@ -101,10 +112,14 @@ func (r *Runner) runLoop() {
 	r.logf("Watcher started. interval=%dm jitter=%ds maxAge=%s", r.cfg.Watcher.IntervalMinutes, r.cfg.Watcher.JitterSeconds, maxAge)
 	for {
 		r.status("Checking Marketplace...")
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+		budget := scanTimeout(len(r.cfg.Location.SearchURLs))
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		err := r.checkOnce(ctx)
 		cancel()
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = fmt.Errorf("scan timed out after %s (some searches may have been skipped)", budget.Round(time.Second))
+			}
 			r.logf("Check failed: %v", err)
 			if r.cb.OnError != nil {
 				r.cb.OnError(err.Error())
@@ -139,9 +154,17 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 	}
 	defer cancel()
 
+	type candidate struct {
+		deal      *filter.Listing
+		searchURL string
+		status    string
+	}
 	seenThisRun := map[string]bool{}
-	descriptionCache := map[string]string{}
-	newCount := 0
+	candidates := []candidate{}
+	targets := []scraper.DescriptionTarget{}
+
+	// Pass 1: sweep search URLs without opening item pages, so one slow listing
+	// cannot hold up the rest of the searches.
 	for _, searchURL := range r.cfg.Location.SearchURLs {
 		select {
 		case <-ctx.Done():
@@ -156,10 +179,7 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 		}
 		for _, raw := range rawListings {
 			deal, _ := filter.Evaluate(raw, r.cfg, searchURL)
-			if deal == nil {
-				continue
-			}
-			if seenThisRun[deal.ListingID] {
+			if deal == nil || seenThisRun[deal.ListingID] {
 				continue
 			}
 			seenThisRun[deal.ListingID] = true
@@ -172,54 +192,58 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 			if status == "notified" {
 				continue
 			}
-			// New or unnotified: read the post description so email alerts and
-			// keyword filters see what the seller actually wrote.
-			if desc, ok := descriptionCache[deal.ListingID]; ok {
-				deal.Description = desc
-			} else {
-				desc, derr := scraper.CollectDescription(bctx, deal.URL)
-				if derr != nil {
-					r.logf("Description fetch failed for %s: %v", deal.ListingID, derr)
-				}
-				descriptionCache[deal.ListingID] = desc
-				deal.Description = desc
+			candidates = append(candidates, candidate{deal: deal, searchURL: searchURL, status: status})
+			targets = append(targets, scraper.DescriptionTarget{ListingID: deal.ListingID, URL: deal.URL})
+		}
+	}
+
+	// Pass 2: fetch post descriptions for new/unnotified matches in parallel.
+	// Descriptions are best-effort: a timeout leaves the description empty and
+	// never drops the deal.
+	descriptions := scraper.CollectDescriptions(ctx, bctx, targets, 3, func(id string, err error) {
+		r.logf("Description skipped for %s: %v", id, err)
+	})
+
+	// Pass 3: re-check keyword filters with descriptions, store, and alert.
+	newCount := 0
+	for _, c := range candidates {
+		deal := c.deal
+		if desc := descriptions[deal.ListingID]; desc != "" {
+			deal.Description = desc
+			raw2 := filter.RawListing{
+				Title: deal.Title, Description: deal.Description,
+				PriceText: deal.PriceText, Location: deal.Location,
+				AgeText: deal.AgeText, URL: deal.URL,
 			}
-			if deal.Description != "" {
-				raw2 := filter.RawListing{
-					Title: deal.Title, Description: deal.Description,
-					PriceText: deal.PriceText, Location: deal.Location,
-					AgeText: deal.AgeText, URL: deal.URL,
-				}
-				rechecked, _ := filter.Evaluate(raw2, r.cfg, searchURL)
-				if rechecked == nil {
-					continue
-				}
-				deal = rechecked
+			rechecked, _ := filter.Evaluate(raw2, r.cfg, c.searchURL)
+			if rechecked == nil {
+				continue
 			}
-			if status == "new" {
-				if err := r.store.Insert(deal); err != nil {
-					r.logf("DB insert error: %v", err)
-					continue
-				}
-			} else if err := r.store.UpdateDescription(deal.ListingID, deal.Description); err != nil {
-				r.logf("DB description update error: %v", err)
+			deal = rechecked
+		}
+		if c.status == "new" {
+			if err := r.store.Insert(deal); err != nil {
+				r.logf("DB insert error: %v", err)
+				continue
 			}
-			alerted := notify.Alert(r.cfg, deal)
-			if alerted || !r.cfg.Alerts.Desktop && !r.cfg.Alerts.Email.Enabled {
-				_ = r.store.MarkNotified(deal.ListingID)
-			} else {
-				r.logf("No alert delivered for %s; will retry next run", deal.ListingID)
+		} else if err := r.store.UpdateDescription(deal.ListingID, deal.Description); err != nil {
+			r.logf("DB description update error: %v", err)
+		}
+		alerted := notify.Alert(r.cfg, deal)
+		if alerted || !r.cfg.Alerts.Desktop && !r.cfg.Alerts.Email.Enabled {
+			_ = r.store.MarkNotified(deal.ListingID)
+		} else {
+			r.logf("No alert delivered for %s; will retry next run", deal.ListingID)
+		}
+		if c.status == "new" {
+			newCount++
+			r.logf("MATCH: %s | %s | %s | %s", deal.Title, deal.PriceText, deal.Location, deal.URL)
+			r.logf("  reason: %s", deal.Reason)
+			if r.cb.OnDeal != nil {
+				r.cb.OnDeal(*deal)
 			}
-			if status == "new" {
-				newCount++
-				r.logf("MATCH: %s | %s | %s | %s", deal.Title, deal.PriceText, deal.Location, deal.URL)
-				r.logf("  reason: %s", deal.Reason)
-				if r.cb.OnDeal != nil {
-					r.cb.OnDeal(*deal)
-				}
-			} else {
-				r.logf("RETRY ALERT: %s | %s", deal.Title, deal.URL)
-			}
+		} else {
+			r.logf("RETRY ALERT: %s | %s", deal.Title, deal.URL)
 		}
 	}
 	if newCount == 0 {
@@ -227,7 +251,7 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 	} else {
 		r.logf("New matching deals this run: %d", newCount)
 	}
-	return nil
+	return ctx.Err()
 }
 
 func AcquireLock(dataDir string) (*os.File, error) {

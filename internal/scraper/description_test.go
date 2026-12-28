@@ -1,6 +1,11 @@
 package scraper
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
 
 func TestRelayDescription(t *testing.T) {
 	scripts := `... "redacted_description":{"text":"No face iPhone 11 64gb battery health 76\u0025 going at k2300 \u0026 swap"},"creation_time":1798293036 ...`
@@ -20,5 +25,19 @@ func TestDOMDescriptionFallback(t *testing.T) {
 	want := "Clean phone, battery 76%"
 	if got != want {
 		t.Fatalf("domDescription = %q, want %q", got, want)
+	}
+}
+
+func TestWrapDescriptionErr(t *testing.T) {
+	got := wrapDescriptionErr(context.DeadlineExceeded)
+	if !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline error, got %v", got)
+	}
+	if !strings.Contains(got.Error(), "description fetch timed out after 8s") {
+		t.Fatalf("expected descriptive timeout message, got %q", got.Error())
+	}
+	other := errors.New("navigation failed")
+	if wrapDescriptionErr(other) != other {
+		t.Fatal("non-deadline errors should be returned unchanged")
 	}
 }

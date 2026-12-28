@@ -3,10 +3,12 @@ package scraper
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chromedp/chromedp"
@@ -120,10 +122,20 @@ func CollectListings(ctx context.Context, searchURL string, maxItems int) ([]fil
 	return results, nil
 }
 
+// DescriptionTimeout bounds how long we spend on one item page. A slow listing
+// must never hold up the rest of a scan, so descriptions are best-effort.
+const DescriptionTimeout = 8 * time.Second
+
+// DescriptionTarget identifies a listing whose post description should be read.
+type DescriptionTarget struct {
+	ListingID string
+	URL       string
+}
+
 // CollectDescription opens a single Marketplace item page and reads the post's
 // description from Facebook's embedded Relay payload (with a DOM fallback).
 func CollectDescription(ctx context.Context, itemURL string) (string, error) {
-	navCtx, cancel := context.WithTimeout(ctx, 16*time.Second)
+	navCtx, cancel := context.WithTimeout(ctx, DescriptionTimeout)
 	defer cancel()
 	var scripts, body string
 	if err := chromedp.Run(navCtx,
@@ -131,16 +143,88 @@ func CollectDescription(ctx context.Context, itemURL string) (string, error) {
 		chromedp.Sleep(2*time.Second),
 		chromedp.Evaluate(`[...document.querySelectorAll('script')].map(s => s.textContent || '').join('\n')`, &scripts),
 	); err != nil {
-		return "", err
+		return "", wrapDescriptionErr(err)
 	}
 	if d := relayDescription(scripts); d != "" {
 		return d, nil
+	}
+	if navCtx.Err() != nil {
+		return "", wrapDescriptionErr(navCtx.Err())
 	}
 	_ = chromedp.Run(navCtx,
 		chromedp.Sleep(2*time.Second),
 		chromedp.Evaluate(`document.body.innerText`, &body),
 	)
 	return domDescription(body), nil
+}
+
+func wrapDescriptionErr(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("description fetch timed out after %s: %w", DescriptionTimeout, err)
+	}
+	return err
+}
+
+// CollectDescriptions fetches post descriptions for several listings in parallel,
+// using a separate browser tab per worker so slow pages never stall each other.
+// Failures are reported via onErr and simply leave that description empty.
+func CollectDescriptions(ctx, bctx context.Context, targets []DescriptionTarget, workers int, onErr func(string, error)) map[string]string {
+	out := map[string]string{}
+	if len(targets) == 0 {
+		return out
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(targets) {
+		workers = len(targets)
+	}
+	jobs := make(chan DescriptionTarget)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for target := range jobs {
+				if ctx.Err() != nil {
+					continue // keep draining so the sender never blocks
+				}
+				tabCtx, tabCancel := chromedp.NewContext(bctx)
+				stop := make(chan struct{})
+				go func() {
+					select {
+					case <-ctx.Done():
+						tabCancel()
+					case <-stop:
+					}
+				}()
+				desc, err := CollectDescription(tabCtx, target.URL)
+				close(stop)
+				tabCancel()
+				if err != nil {
+					if onErr != nil {
+						onErr(target.ListingID, err)
+					}
+					continue
+				}
+				mu.Lock()
+				out[target.ListingID] = desc
+				mu.Unlock()
+			}
+		}()
+	}
+send:
+	for _, target := range targets {
+		select {
+		case jobs <- target:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	return out
 }
 
 var descriptionMarkers = []string{
