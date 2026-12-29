@@ -14,6 +14,7 @@ Fresh listings first, alerts 24/7 by desktop notification and/or email. No accou
 [![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](#build-from-source)
 [![Fyne](https://img.shields.io/badge/UI-Fyne-2C68FF)](https://fyne.io/)
 [![Under 20 MB](https://img.shields.io/badge/Executable-%3C%2020%20MB-brightgreen)](#downloads)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL%20v3-blue?logo=gnu)](LICENSE)
 
 [**Download executables**](https://github.com/mrrwhoo1/Deal-Watcher/releases/latest) &nbsp;|&nbsp; [Features](#features) &nbsp;|&nbsp; [First-time setup](#first-time-setup) &nbsp;|&nbsp; [Build from source](#build-from-source)
 
@@ -199,8 +200,18 @@ GitHub Actions (`.github/workflows/build.yml`) builds and compresses both execut
 
 ## Open source
 
-Deal Watcher is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see `LICENSE` for the full text and `NOTICE` for copyright and third-party notices. The full licence text and the complete list of third-party modules and their licences (`assets/third_party_licenses.txt`) are also available in the app under **About → Open-source licences**.
+Deal Watcher is licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
+
+Copyright © 2026 Maron H. Chilomo.
+
+You may use, study, modify, and redistribute this project under the terms of the GPL-3.0. If you distribute modified versions of GPL-covered code, you must comply with the licence's applicable conditions, including providing the corresponding source code as required.
+
+See the [`LICENSE`](LICENSE) file for the full licence text and [`NOTICE`](NOTICE) for the project copyright and third-party licensing notice. The full GPL-3.0 text and the complete list of third-party modules and their licences ([`assets/third_party_licenses.txt`](assets/third_party_licenses.txt)) are also available in the app under **About → Open-source licences**.
 
 Source code, issues, and releases: https://github.com/mrrwhoo1/Deal-Watcher
 
-Bundled Liberation font files in `assets/fonts/` are distributed under their upstream licence (SIL Open Font License 1.1, `assets/fonts/LICENSE.txt`).
+### Third-party components
+
+Deal Watcher uses open-source libraries including Fyne, chromedp, modernc.org/sqlite, yaml.v3, and their transitive dependencies, plus bundled Liberation font files. These components retain their respective copyrights and are subject to their own licence terms (mostly MIT, BSD-2/3-Clause, Apache-2.0, ISC, and SIL OFL 1.1 for the fonts). The GPL-3.0 licence for Deal Watcher does not replace or override those terms.
+
+Please review the applicable third-party licences before redistributing the application or its bundled components.
