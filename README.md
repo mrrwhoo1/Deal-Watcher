@@ -38,11 +38,11 @@ Fresh listings first, alerts 24/7 by desktop notification and/or email. No accou
 
 ---
 
-Native Linux and Windows desktop app that watches Facebook Marketplace in **Lusaka, Zambia** for fresh deals and alerts you 24/7 by desktop notification and/or email.
+Native Linux and Windows desktop app that watches Facebook Marketplace in **your chosen location** for fresh deals and alerts you 24/7 by desktop notification and/or email.
 
 Built with Go and Fyne — the GUI and CLI share one codebase. No Python runtime, Node, Playwright, Qt, or bundled Chromium.
 
-Default focus: Google Pixel 5–7 Pro, iPhone XR–12, Samsung S20–S22, Infinix, and Itel in **ZMW 500–3500**, excluding iCloud/activation lock, FRP, for-parts, bad-ESN, and similar listings. Categories are customizable in the GUI.
+Works for any Marketplace area, category, and currency: pick from Phones, Clothes, Cars, Shoes, Houses, or your own custom search terms, then set your location, price range, and include/exclude keywords. The starter Phones preset targets popular phone models and excludes iCloud/activation lock, FRP, for-parts, bad-ESN, and similar listings — everything is editable in the GUI.
 
 Source code and releases: https://github.com/mrrwhoo1/Deal-Watcher
 
@@ -79,7 +79,7 @@ Uncompressed builds (`DealWatcher-linux`, `DealWatcher-windows.exe`) are also pr
 
 ## First-time setup
 
-1. Run the executable. On first launch it creates a neutral `config.yaml` (Phones preset, Lusaka, ZMW 500–3500) in the app data directory:
+1. Run the executable. On first launch it creates a starter `config.yaml` (Phones preset with example location and price range) in the app data directory:
    - Linux: `~/.local/share/phone-deal-watcher/`
    - Windows: `%LOCALAPPDATA%\PhoneDealWatcher\`
 2. Log in to Facebook once so Marketplace search works:
@@ -131,12 +131,14 @@ Changes to appearance apply immediately; watcher settings take effect after rest
 
 To enable email alerts, set `alerts.email.enabled: true` and fill in your SMTP settings. Gmail requires an **App Password**, not your account password (`smtp.gmail.com`, port `587` with STARTTLS or `465` with TLS).
 
+To use the app outside the starter example, set your Marketplace city/link under **Settings → Location**, then set `price.min`, `price.max`, `currency` (for example `USD` or `ZMW`), and any `great_deals` thresholds in your local currency units. Price filtering compares the numeric value from the listing's price text, so matching those numbers to your local currency matters.
+
 Useful settings:
 
 | Section | Keys |
 |---|---|
 | `location` | `city`, `search_urls` (generated automatically from chosen categories/keywords) |
-| `price` | `min`, `max` (ZMW by default) |
+| `price` | `min`, `max` (in your local currency units) |
 | `categories`, `custom_terms` | selected presets and custom search terms |
 | `include_keywords`, `exclude_keywords` | match filters; presets fill these automatically |
 | `alerts` | `desktop`, `email.enabled`, `smtp_host`, `smtp_port`, `smtp_user`, `smtp_password`, `from_addr`, `to_addr` |
