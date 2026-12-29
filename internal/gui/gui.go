@@ -992,17 +992,22 @@ func (ui *AppUI) aboutPage() fyne.CanvasObject {
 	star.Importance = widget.HighImportance
 	dev := widget.NewButton("Developer's GitHub", func() { _ = ui.fyneApp.OpenURL(profile) })
 	check := widget.NewButtonWithIcon("Check for updates", theme.ViewRefreshIcon(), func() { ui.checkUpdate(true) })
+	licences := widget.NewButtonWithIcon("Open-source licences", theme.DocumentIcon(), ui.showLicenses)
 	body := container.NewVBox(
 		text("Version "+appVersion, cMuted, 14, false),
 		widget.NewSeparator(),
 		text("Developer", cMuted, 12, false),
 		text("mrrwhoo", cText, 18, true),
 		widget.NewSeparator(),
+		text("Licence", cMuted, 12, false),
+		text("GNU General Public License v3.0 (GPL-3.0)", cText, 14, false),
+		widget.NewSeparator(),
 		text("Watches Facebook Marketplace for deals near you.", cMuted, 14, false),
 		text("Enjoying Deal Watcher? A star on GitHub is the best way to rate it and support the project.", cMuted, 14, false),
 		pad(star, 0, 6),
 		dev,
 		check,
+		licences,
 	)
 	return page("About", "Deal Watcher "+appVersion, container.NewVScroll(body))
 }

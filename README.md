@@ -199,6 +199,8 @@ GitHub Actions (`.github/workflows/build.yml`) builds and compresses both execut
 
 ## Open source
 
+Deal Watcher is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see `LICENSE` for the full text and `NOTICE` for copyright and third-party notices. The full licence text and the complete list of third-party modules and their licences (`assets/third_party_licenses.txt`) are also available in the app under **About → Open-source licences**.
+
 Source code, issues, and releases: https://github.com/mrrwhoo1/Deal-Watcher
 
-Bundled Liberation font files in `assets/fonts/` are distributed under their upstream licence (`assets/fonts/LICENSE.txt`). The repository does not yet include a top-level project LICENSE file.
+Bundled Liberation font files in `assets/fonts/` are distributed under their upstream licence (SIL Open Font License 1.1, `assets/fonts/LICENSE.txt`).
