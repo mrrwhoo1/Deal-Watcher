@@ -1,4 +1,42 @@
-# Deal Watcher
+<div align="center">
+
+<img src="assets/icon.png" width="160" height="160" alt="Deal Watcher logo">
+
+### Native Linux and Windows Facebook Marketplace deal watcher.
+
+Fresh listings first, alerts 24/7 by desktop notification and/or email. No account needed beyond your own Facebook login, no ads and no tracking. Your config, deals database and Facebook session stay on your computer.
+
+[![Release](https://img.shields.io/github/v/release/mrrwhoo1/Deal-Watcher?logo=github&label=Release)](https://github.com/mrrwhoo1/Deal-Watcher/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/mrrwhoo1/Deal-Watcher/total?logo=github&label=Downloads)](https://github.com/mrrwhoo1/Deal-Watcher/releases)
+[![Stars](https://img.shields.io/github/stars/mrrwhoo1/Deal-Watcher?style=flat&logo=github)](https://github.com/mrrwhoo1/Deal-Watcher/stargazers)
+[![Linux](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)](#installation--updating)
+[![Windows](https://img.shields.io/badge/Windows-x86__64-0078D6?logo=windows&logoColor=white)](#installation--updating)
+[![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](#build-from-source)
+[![Fyne](https://img.shields.io/badge/UI-Fyne-2C68FF)](https://fyne.io/)
+[![Under 20 MB](https://img.shields.io/badge/Executable-%3C%2020%20MB-brightgreen)](#downloads)
+
+[**Download executables**](https://github.com/mrrwhoo1/Deal-Watcher/releases/latest) &nbsp;|&nbsp; [Features](#features) &nbsp;|&nbsp; [First-time setup](#first-time-setup) &nbsp;|&nbsp; [Build from source](#build-from-source)
+
+</div>
+
+---
+
+## Contents
+
+- [Downloads](#downloads)
+- [What's new](#whats-new)
+- [Features](#features)
+- [First-time setup](#first-time-setup)
+- [Installation / Updating](#installation--updating)
+- [GUI](#gui)
+- [Alerts and configuration](#alerts-and-configuration)
+- [CLI flags](#cli-flags)
+- [Updates](#updates)
+- [Important notes](#important-notes)
+- [Build from source](#build-from-source)
+- [Open source](#open-source)
+
+---
 
 Native Linux and Windows desktop app that watches Facebook Marketplace in **Lusaka, Zambia** for fresh deals and alerts you 24/7 by desktop notification and/or email.
 
@@ -27,9 +65,7 @@ Uncompressed builds (`DealWatcher-linux`, `DealWatcher-windows.exe`) are also pr
 - **Listing descriptions in email alerts**: fetches seller descriptions from item pages in parallel with a best-effort timeout.
 - **Clickable desktop notifications**: clicking a notification opens the listing in your default browser on Linux and Windows.
 - **Customizable appearance**: System/Light/Dark mode, 7 accent colour themes, 5 font families, 4 font sizes.
-- **Visible browser download**: if no supported browser is installed, a popup says so before downloading a portable Chromium once, instead of downloading silently.
-- **Update popup**: rounded "Update available" dialog backed by the official GitHub Releases API (6-hour cache), with a Download button to the official releases page.
-- **Native rewrite**: Go + Fyne GUI and CLI from one codebase, with a custom rounded icon embedded in the app and Windows Explorer.
+- **Visible browser download**: if no supported browser is installed, a popup says so before downloading a portable Chromium once.
 
 ## Features
 
@@ -38,10 +74,8 @@ Uncompressed builds (`DealWatcher-linux`, `DealWatcher-windows.exe`) are also pr
 - Desktop alerts (`gdbus`, `notify-send`, `kdialog` on Linux; PowerShell balloon toasts on Windows) and optional Gmail/SMTP email alerts.
 - SQLite dedupe database so the same listing is only alerted once; scanned history and deals persist across restarts.
 - Uses your installed Chrome, Chromium, Edge, or Brave via CDP; downloads a portable Chromium once into the app data directory when no supported browser exists.
-- Five GUI pages: Dashboard, Deals, Preferences, Settings, About.
 - Headless CLI loop (`--cli`), single scan (`--once`), visible Facebook login (`--login`), and `--version`.
 - Font family/size, theme mode, and colour palette choices saved between launches.
-- Automatic update checks against the official GitHub Releases API — no personal data sent, checks never block the watcher.
 
 ## First-time setup
 
@@ -81,7 +115,7 @@ Download the newest executable from [GitHub Releases](https://github.com/mrrwhoo
 
 ## GUI
 
-Native Fyne app with rounded cards, System/Light/Dark mode, 7 colour themes (Indigo, Orange, Green, Red, Teal, Pink, Cyan), 5 bundled font families (Noto Sans, Modern Sans, Compact, Classic Serif, Monospace), and 4 font sizes (Small to Extra Large).
+Native Fyne app, System/Light/Dark mode, 7 colour themes (Indigo, Orange, Green, Red, Teal, Pink, Cyan), 5 bundled font families (Noto Sans, Modern Sans, Compact, Classic Serif, Monospace), and 4 font sizes (Small to Extra Large).
 
 - **Dashboard** — status, deal/alert counters, activity feed (clickable alerts), Start / Stop / Check now / Restart / Facebook login, and compact Exit button.
 - **Deals** — matched deals with price, live posted age, description, open-link icon, and clickable Marketplace rows; filter by `Recent (7 min)`, `Today`, `3 days`, `Week`, or `All`.
@@ -126,9 +160,7 @@ Windows uses `.\DealWatcher-windows.upx.exe` with the same flags.
 
 ## Updates
 
-On startup and via **About → Check for updates**, the app queries `https://api.github.com/repos/mrrwhoo1/Deal-Watcher/releases/latest`. Results are cached for 6 hours in `update_cache.json`; draft, prerelease, and non-official releases are ignored, redirects are not followed, and the **Download** button always opens the official releases page. Check failures never block the watcher.
-
-A rounded "Update available" popup shows the release notes when a newer version is found.
+On startup and via **About → Check for updates**, the app queries `https://api.github.com/repos/mrrwhoo1/Deal-Watcher/releases/latest`. Results are cached for 6 hours in `update_cache.json`; draft, prerelease, and non-official releases are ignored.
 
 ## Important notes
 
