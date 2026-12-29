@@ -109,8 +109,8 @@ func RunOnce(cfg *config.Config, st *store.Store) error {
 	return r.RunOnce(ctx)
 }
 
-func Login(cfg *config.Config) error {
-	browserPath, err := browser.DetectOrEnsure(config.DataDir())
+func Login(cfg *config.Config, onBrowserMissing ...func()) error {
+	browserPath, err := browser.DetectOrEnsure(config.DataDir(), onBrowserMissing...)
 	if err != nil {
 		return err
 	}

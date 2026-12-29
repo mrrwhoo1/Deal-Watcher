@@ -79,6 +79,7 @@ type AppUI struct {
 	startBtn, stopBtn, scanBtn                            *tile
 	pages                                                 []fyne.CanvasObject
 	nav                                                   []*tile
+	browserNotice                                         *roundedModal
 }
 
 func Run(cfg *config.Config, cfgPath string, st *store.Store) {
@@ -190,7 +191,38 @@ func (ui *AppUI) callbacks() watcher.Callbacks {
 				ui.addEvent("Scan Failed", s, cAmber, "")
 			})
 		},
+		OnBrowserMissing: ui.showBrowserDownloadNotice,
 	}
+}
+
+// showBrowserDownloadNotice tells the user why a download is starting before
+// browser.DetectOrEnsure pulls the one-time portable Chromium.
+func (ui *AppUI) showBrowserDownloadNotice() {
+	do(func() {
+		if ui.browserNotice != nil {
+			return
+		}
+		msg := widget.NewLabel("No supported browser (Chrome, Chromium, Edge, or Brave) was found on this computer.\n\nDeal Watcher is now downloading a portable Chromium automatically. This only happens once and may take a few minutes.")
+		msg.Wrapping = fyne.TextWrapWord
+		ok := widget.NewButton("Got it", nil)
+		ok.Importance = widget.HighImportance
+		bg := rect(cCard, 16)
+		bg.StrokeColor, bg.StrokeWidth = cLine, 1
+		body := container.NewStack(bg, pad(container.NewVBox(
+			heading(theme.DownloadIcon(), "Browser not found", layout.NewSpacer()),
+			pad(msg, 0, 8),
+			pad(container.NewHBox(layout.NewSpacer(), ok), 12, 0),
+		), 22, 18))
+		m := ui.showRoundedModal(body)
+		ui.browserNotice = m
+		ok.OnTapped = func() {
+			ui.closeRoundedModal(m)
+			ui.browserNotice = nil
+		}
+		if ui.logBox != nil {
+			ui.appendLog("No supported browser found; downloading Chromium (one-time)...")
+		}
+	})
 }
 
 func (ui *AppUI) onStatus(s string) {
@@ -1094,7 +1126,7 @@ func (ui *AppUI) facebookLogin() {
 	go func() {
 		cfg, _, err := ui.reloadConfigFromDisk()
 		if err == nil {
-			err = internalapp.Login(cfg)
+			err = internalapp.Login(cfg, ui.showBrowserDownloadNotice)
 		}
 		do(func() {
 			ui.loggingIn = false

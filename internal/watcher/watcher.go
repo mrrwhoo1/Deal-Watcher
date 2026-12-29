@@ -20,10 +20,11 @@ import (
 )
 
 type Callbacks struct {
-	OnLog    func(string)
-	OnStatus func(string)
-	OnDeal   func(filter.Listing)
-	OnError  func(string)
+	OnLog            func(string)
+	OnStatus         func(string)
+	OnDeal           func(filter.Listing)
+	OnError          func(string)
+	OnBrowserMissing func()
 }
 
 type Runner struct {
@@ -138,7 +139,11 @@ func (r *Runner) runLoop() {
 
 func (r *Runner) checkOnce(ctx context.Context) error {
 	dataDir := config.DataDir()
-	browserPath, err := browser.DetectOrEnsure(dataDir)
+	browserPath, err := browser.DetectOrEnsure(dataDir, func() {
+		if r.cb.OnBrowserMissing != nil {
+			r.cb.OnBrowserMissing()
+		}
+	})
 	if err != nil {
 		return err
 	}

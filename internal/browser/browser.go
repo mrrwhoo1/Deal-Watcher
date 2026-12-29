@@ -17,7 +17,15 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-func DetectOrEnsure(dataDir string) (string, error) {
+// DetectOrEnsure finds an installed Chrome/Chromium/Edge/Brave, or falls back
+// to a previously downloaded Chromium. If none is present it notifies onMissing
+// (so the GUI can tell the user before the one-time download starts) and then
+// downloads a portable Chromium.
+func DetectOrEnsure(dataDir string, onMissing ...func()) (string, error) {
+	return ensureBrowser(dataDir, downloadChromium, onMissing...)
+}
+
+func ensureBrowser(dataDir string, download func(string) error, onMissing ...func()) (string, error) {
 	if p := detect(); p != "" {
 		return p, nil
 	}
@@ -25,8 +33,13 @@ func DetectOrEnsure(dataDir string) (string, error) {
 	if p := downloadedChromium(dataDir); p != "" {
 		return p, nil
 	}
-	log.Printf("No Chrome/Chromium/Edge found. Downloading Chromium (one-time)...")
-	if err := downloadChromium(dataDir); err != nil {
+	for _, fn := range onMissing {
+		if fn != nil {
+			fn()
+		}
+	}
+	log.Printf("No supported browser (Chrome, Chromium, Edge, Brave) found. Downloading Chromium (one-time)...")
+	if err := download(dataDir); err != nil {
 		return "", fmt.Errorf("no browser found and chromium download failed: %w", err)
 	}
 	p := downloadedChromium(dataDir)
