@@ -43,6 +43,23 @@ func TestSignalParsing(t *testing.T) {
 	}
 }
 
+func TestWindowsPowerShellArgsHidden(t *testing.T) {
+	args := windowsPowerShellArgs(&filter.Listing{
+		Title: "iPhone 12", PriceText: "ZMW 2,400",
+		URL: "https://www.facebook.com/marketplace/item/123/",
+	})
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-WindowStyle Hidden") {
+		t.Fatalf("expected hidden window style in args: %s", joined)
+	}
+	if !strings.Contains(joined, "-NoProfile -NonInteractive") {
+		t.Fatalf("expected non-interactive PowerShell args: %s", joined)
+	}
+	if !strings.Contains(joined, "Start-Process 'https://www.facebook.com/marketplace/item/123/'") {
+		t.Fatalf("expected click-to-open URL in PowerShell script: %s", joined)
+	}
+}
+
 func TestDesktopActionOpensListing(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("linux desktop notification test")

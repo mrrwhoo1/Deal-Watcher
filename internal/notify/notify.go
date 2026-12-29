@@ -111,9 +111,7 @@ func Desktop(l *filter.Listing) error {
 		}
 		return fmt.Errorf("all linux notification methods failed")
 	case "windows":
-		ps := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle='%s'; $n.BalloonTipText='%s'; $n.add_BalloonTipClicked({ Start-Process '%s' }); $n.Visible=$true; $n.ShowBalloonTip(10000); Start-Sleep -Seconds 10; $n.Dispose()`,
-			psQuote(title), psQuote(body), psQuote(l.URL))
-		return runCmd(25*time.Second, "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
+		return runCmd(25*time.Second, "powershell", windowsPowerShellArgs(l)...)
 	default:
 		return fmt.Errorf("unsupported OS for desktop notifications")
 	}
@@ -172,6 +170,27 @@ func openURL(raw string) {
 	_ = exec.CommandContext(ctx, name, args...).Run()
 }
 
+// windowsPowerShellArgs builds a hidden PowerShell balloon-toast command.
+// -WindowStyle Hidden plus CREATE_NO_WINDOW (in newHiddenCmd) prevents a
+// console window from flashing when an alert is sent.
+func windowsPowerShellArgs(l *filter.Listing) []string {
+	title := "Deal found"
+	if l.IsHot {
+		title = "HOT deal"
+	}
+	body := l.Title + "\n" + l.PriceText
+	if l.Location != "" {
+		body += " - " + l.Location
+	}
+	if l.AgeText != "" {
+		body += "\n" + l.AgeText
+	}
+	body += "\n" + l.URL
+	ps := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle='%s'; $n.BalloonTipText='%s'; $n.add_BalloonTipClicked({ Start-Process '%s' }); $n.Visible=$true; $n.ShowBalloonTip(10000); Start-Sleep -Seconds 10; $n.Dispose()`,
+		psQuote(title), psQuote(body), psQuote(l.URL))
+	return []string{"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps}
+}
+
 func runCmd(timeout time.Duration, name string, args ...string) error {
 	_, err := runCmdOutput(timeout, name, args...)
 	return err
@@ -180,7 +199,7 @@ func runCmd(timeout time.Duration, name string, args ...string) error {
 func runCmdOutput(timeout time.Duration, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	out, err := newHiddenCmd(ctx, name, args...).Output()
 	return string(out), err
 }
 
