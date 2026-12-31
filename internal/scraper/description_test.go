@@ -33,7 +33,7 @@ func TestWrapDescriptionErr(t *testing.T) {
 	if !errors.Is(got, context.DeadlineExceeded) {
 		t.Fatalf("expected deadline error, got %v", got)
 	}
-	if !strings.Contains(got.Error(), "description fetch timed out after 8s") {
+	if !strings.Contains(got.Error(), "description fetch timed out after") || !strings.Contains(got.Error(), "context deadline exceeded") {
 		t.Fatalf("expected descriptive timeout message, got %q", got.Error())
 	}
 	other := errors.New("navigation failed")

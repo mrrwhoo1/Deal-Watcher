@@ -201,7 +201,7 @@ func CollectListings(ctx context.Context, searchURL string, maxItems int) ([]fil
 
 // DescriptionTimeout bounds how long we spend on one item page. A slow listing
 // must never hold up the rest of a scan, so descriptions are best-effort.
-const DescriptionTimeout = 8 * time.Second
+const DescriptionTimeout = 15 * time.Second
 
 // DescriptionTarget identifies a listing whose post description should be read.
 type DescriptionTarget struct {
@@ -217,7 +217,8 @@ func CollectDescription(ctx context.Context, itemURL string) (string, error) {
 	var scripts, body string
 	if err := chromedp.Run(navCtx,
 		chromedp.Navigate(itemURL),
-		chromedp.Sleep(2*time.Second),
+		chromedp.WaitReady("body", chromedp.ByQuery),
+		chromedp.Sleep(1500*time.Millisecond),
 		chromedp.Evaluate(`[...document.querySelectorAll('script')].map(s => s.textContent || '').join('\n')`, &scripts),
 	); err != nil {
 		return "", wrapDescriptionErr(err)
@@ -229,7 +230,7 @@ func CollectDescription(ctx context.Context, itemURL string) (string, error) {
 		return "", wrapDescriptionErr(navCtx.Err())
 	}
 	_ = chromedp.Run(navCtx,
-		chromedp.Sleep(2*time.Second),
+		chromedp.Sleep(1500*time.Millisecond),
 		chromedp.Evaluate(`document.body.innerText`, &body),
 	)
 	return domDescription(body), nil

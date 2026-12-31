@@ -206,7 +206,7 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 	// Pass 2: fetch post descriptions for new/unnotified matches in parallel.
 	// Descriptions are best-effort: a timeout leaves the description empty and
 	// never drops the deal.
-	descriptions := scraper.CollectDescriptions(ctx, bctx, targets, 3, func(id string, err error) {
+	descriptions := scraper.CollectDescriptions(ctx, bctx, targets, 2, func(id string, err error) {
 		r.logf("Description skipped for %s: %v", id, err)
 	})
 
