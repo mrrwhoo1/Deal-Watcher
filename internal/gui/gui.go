@@ -64,6 +64,7 @@ type AppUI struct {
 	alerts, found                 int
 	lastScan, nextScan, scanStart time.Time
 	scanning, loggingIn, halting  bool
+	statusDetail                  string
 	current                       int
 	dealFilter                    string
 	dealCount                     *canvas.Text
@@ -227,15 +228,40 @@ func (ui *AppUI) showBrowserDownloadNotice() {
 
 func (ui *AppUI) onStatus(s string) {
 	switch {
-	case strings.HasPrefix(s, "Checking"):
+	case s == "Running — please be patient." || strings.HasPrefix(s, "Checking"):
 		ui.scanning, ui.found, ui.nextScan, ui.scanStart = true, 0, time.Time{}, time.Now()
+		ui.statusDetail = "Checking for new deals. This may take a moment."
+	case strings.HasPrefix(s, "Looking for new listings"):
+		ui.scanning = true
+		ui.statusDetail = s + " Please be patient."
+	case strings.HasPrefix(s, "Reading listing details"):
+		ui.scanning = true
+		ui.statusDetail = "Reading listing details — this can take a moment."
+	case strings.HasPrefix(s, "Sending alerts"):
+		ui.scanning = true
+		ui.statusDetail = "Found new deals — sending alerts..."
+	case strings.HasPrefix(s, "All caught up. Next check in "), strings.HasPrefix(s, "Had trouble checking"):
+		ui.statusDetail = s
+		rest := s
+		for _, prefix := range []string{"All caught up. Next check in ", "Had trouble checking — will try again. Next check in "} {
+			if strings.HasPrefix(s, prefix) {
+				rest = strings.TrimPrefix(s, prefix)
+				break
+			}
+		}
+		if d, err := time.ParseDuration(rest); err == nil {
+			ui.nextScan = time.Now().Add(d)
+		}
+		ui.scanDone()
 	case strings.HasPrefix(s, "Next check in "):
+		ui.statusDetail = "All caught up. " + s
 		if d, err := time.ParseDuration(strings.TrimPrefix(s, "Next check in ")); err == nil {
 			ui.nextScan = time.Now().Add(d)
 		}
 		ui.scanDone()
 	case s == "Stopped":
 		ui.scanning, ui.halting, ui.nextScan = false, false, time.Time{}
+		ui.statusDetail = "Press Start Watching to begin."
 	}
 	ui.sync()
 }
@@ -278,14 +304,27 @@ func (ui *AppUI) loginMarker() string { return filepath.Join(config.DataDir(), "
 // sync redraws everything that depends on watcher state.
 func (ui *AppUI) sync() {
 	running := ui.runner.Running()
-	title, sub, col, ic := "Stopped", "Press Start Watching to begin.", cMuted, theme.MediaStopIcon()
+	sub := ui.statusDetail
+	if sub == "" {
+		sub = "Press Start Watching to begin."
+	}
+	title, col, ic := "Stopped", cMuted, theme.MediaStopIcon()
 	switch {
 	case ui.halting:
-		title, sub, col = "Stopping", "Finishing the current scan...", cAmber
-	case running:
-		title, sub, col, ic = "Running", "Monitoring for new deals...", cGreen, theme.ConfirmIcon()
+		title, col, ic = "Stopping", cAmber, theme.MediaStopIcon()
+		if ui.statusDetail == "" {
+			sub = "Finishing the current scan..."
+		}
 	case ui.scanning:
-		title, sub, col, ic = "Scanning", "Running one check...", cBlue, theme.SearchIcon()
+		title, col, ic = "Working", cBlue, theme.SearchIcon()
+		if ui.statusDetail == "" {
+			sub = "Checking for new deals. Please be patient."
+		}
+	case running:
+		title, col, ic = "Running", cGreen, theme.ConfirmIcon()
+		if ui.statusDetail == "" {
+			sub = "Monitoring for new deals."
+		}
 	}
 	setText(ui.state, title, col)
 	setText(ui.stateSub, sub, cMuted)
@@ -294,7 +333,7 @@ func (ui *AppUI) sync() {
 	setText(ui.last, ago(ui.lastScan), cText)
 	next := "—"
 	if running && ui.scanning {
-		next = "scanning now"
+		next = "working now"
 	} else if running && !ui.nextScan.IsZero() {
 		next = fmt.Sprintf("in ~%d min", int(time.Until(ui.nextScan).Minutes())+1)
 	}

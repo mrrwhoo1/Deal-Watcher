@@ -91,7 +91,7 @@ func (r *Runner) Start() error {
 }
 
 func (r *Runner) RunOnce(ctx context.Context) error {
-	r.status("Running one check...")
+	r.status("Running — please be patient.")
 	return r.checkOnce(ctx)
 }
 
@@ -112,7 +112,7 @@ func (r *Runner) runLoop() {
 	}
 	r.logf("Watcher started. interval=%dm jitter=%ds maxAge=%s", r.cfg.Watcher.IntervalMinutes, r.cfg.Watcher.JitterSeconds, maxAge)
 	for {
-		r.status("Checking Marketplace...")
+		r.status("Running — please be patient.")
 		budget := scanTimeout(len(r.cfg.Location.SearchURLs))
 		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		err := r.checkOnce(ctx)
@@ -127,7 +127,11 @@ func (r *Runner) runLoop() {
 			}
 		}
 		wait := time.Duration(r.cfg.Watcher.IntervalMinutes)*time.Minute + time.Duration(rand.Intn(r.cfg.Watcher.JitterSeconds+1))*time.Second
-		r.status(fmt.Sprintf("Next check in %s", wait.Round(time.Second)))
+		prefix := "All caught up."
+		if err != nil {
+			prefix = "Had trouble checking — will try again."
+		}
+		r.status(fmt.Sprintf("%s Next check in %s", prefix, wait.Round(time.Second)))
 		select {
 		case <-time.After(wait):
 		case <-r.stop:
@@ -170,13 +174,14 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 
 	// Pass 1: sweep search URLs without opening item pages, so one slow listing
 	// cannot hold up the rest of the searches.
-	for _, searchURL := range r.cfg.Location.SearchURLs {
+	for i, searchURL := range r.cfg.Location.SearchURLs {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 		}
 		freshURL := scraper.EnsureFreshSort(searchURL, r.cfg.Watcher.MaxAgeDays)
+		r.status(fmt.Sprintf("Looking for new listings... (%d of %d)", i+1, len(r.cfg.Location.SearchURLs)))
 		r.logf("Scanning: %s", freshURL)
 		rawListings, err := scraper.CollectListings(bctx, freshURL, r.cfg.Watcher.MaxListingsPerSearch)
 		if err != nil {
@@ -206,12 +211,17 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 	// Pass 2: fetch post descriptions for new/unnotified matches in parallel.
 	// Descriptions are best-effort: a timeout leaves the description empty and
 	// never drops the deal.
-	descriptions := scraper.CollectDescriptions(ctx, bctx, targets, 2, func(id string, err error) {
-		r.logf("Description skipped for %s: %v", id, err)
-	})
+	descriptions := map[string]string{}
+	if len(targets) > 0 {
+		r.status("Reading listing details — this can take a moment...")
+		descriptions = scraper.CollectDescriptions(ctx, bctx, targets, 3, func(id string, err error) {
+			r.logf("Description skipped for %s: %v", id, err)
+		})
+	}
 
 	// Pass 3: re-check keyword filters with descriptions, store, and alert.
 	newCount := 0
+	alerting := false
 	for _, c := range candidates {
 		deal := c.deal
 		if desc := descriptions[deal.ListingID]; desc != "" {
@@ -234,6 +244,10 @@ func (r *Runner) checkOnce(ctx context.Context) error {
 			}
 		} else if err := r.store.UpdateDescription(deal.ListingID, deal.Description); err != nil {
 			r.logf("DB description update error: %v", err)
+		}
+		if !alerting {
+			alerting = true
+			r.status("Sending alerts for new deals...")
 		}
 		alerted := notify.Alert(r.cfg, deal)
 		if alerted || !r.cfg.Alerts.Desktop && !r.cfg.Alerts.Email.Enabled {
